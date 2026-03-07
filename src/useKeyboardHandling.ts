@@ -28,6 +28,7 @@ interface UseKeyboardHandlingProps {
   onOpenReplace?: () => void;
   navigateWrappedLine: (direction: "up" | "down") => CursorPosition | null;
   navigateWrappedLineEdge: (edge: "start" | "end") => CursorPosition | null;
+  setCursorApproachDirection: (dir: "right" | "down" | "other") => void;
   handleCursorNavTo: (pos: CursorPosition, isShift: boolean) => void;
 }
 
@@ -55,6 +56,7 @@ export function useKeyboardHandling({
   onOpenReplace,
   navigateWrappedLine,
   navigateWrappedLineEdge,
+  setCursorApproachDirection,
   handleCursorNavTo,
 }: UseKeyboardHandlingProps) {
   const handleKeyDown = useCallback(
@@ -144,6 +146,7 @@ export function useKeyboardHandling({
         const newPos = navigateWrappedLine(direction);
         if (newPos) {
           e.preventDefault();
+          setCursorApproachDirection(direction === "down" ? "down" : "other");
           handleCursorNavTo(newPos, e.shiftKey);
           return;
         }
@@ -157,6 +160,14 @@ export function useKeyboardHandling({
           handleCursorNavTo(newPos, e.shiftKey);
           return;
         }
+      }
+
+      if (!e.metaKey && !e.altKey && !e.ctrlKey) {
+        if (e.key === "ArrowRight") setCursorApproachDirection("right");
+        else if (e.key === "ArrowDown") setCursorApproachDirection("down");
+        else setCursorApproachDirection("other");
+      } else {
+        setCursorApproachDirection("other");
       }
 
       handleEditorKeyDown(e, hiddenLines);
@@ -183,6 +194,7 @@ export function useKeyboardHandling({
       onOpenReplace,
       navigateWrappedLine,
       navigateWrappedLineEdge,
+      setCursorApproachDirection,
       handleCursorNavTo,
     ]
   );

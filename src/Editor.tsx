@@ -52,6 +52,8 @@ function Editor() {
 
   const {
     cursorVisible,
+    cursorAffinity,
+    setCursorApproachDirection,
     getInlineBlockEndingBefore,
     getInlineBlockStartingAfter,
     navigateWrappedLine,
@@ -170,6 +172,7 @@ function Editor() {
     onOpenReplace: openReplace,
     navigateWrappedLine,
     navigateWrappedLineEdge,
+    setCursorApproachDirection,
     handleCursorNavTo,
   });
 
@@ -259,6 +262,7 @@ function Editor() {
             selectionAnchor={selectionAnchor}
             hasSelection={hasSelection}
             cursorVisible={cursorVisible}
+            cursorAffinity={cursorAffinity}
             headingInfo={headingInfo}
             bulletInfo={getBulletInfo(lineIndex)}
             onBlockSelect={(startCol, endCol) =>
