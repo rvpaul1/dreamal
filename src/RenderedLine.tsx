@@ -55,6 +55,7 @@ interface RenderedLineProps {
   selectionAnchor: CursorPosition | null;
   hasSelection: boolean;
   cursorVisible: boolean;
+  cursorAffinity?: "forward" | "backward";
   headingInfo: { level: number; prefixLength: number } | null;
   bulletInfo: BulletInfo | null;
   onBlockSelect?: (startCol: number, endCol: number) => void;
@@ -76,6 +77,7 @@ function areRenderedLinePropsEqual(prev: RenderedLineProps, next: RenderedLinePr
   if (nextIsCursorLine) {
     if (prev.cursor.col !== next.cursor.col) return false;
     if (prev.cursorVisible !== next.cursorVisible) return false;
+    if ((prev.cursorAffinity ?? "forward") !== (next.cursorAffinity ?? "forward")) return false;
   }
 
   if (prev.headingInfo?.level !== next.headingInfo?.level ||
@@ -97,6 +99,7 @@ function RenderedLineInner({
   selectionAnchor,
   hasSelection,
   cursorVisible,
+  cursorAffinity = "forward",
   headingInfo,
   bulletInfo,
   onBlockSelect,
@@ -175,6 +178,7 @@ function RenderedLineInner({
             isCursorLine={isCursorLine}
             cursorCol={adjustedCursorCol}
             cursorVisible={cursorVisible}
+            cursorAffinity={cursorAffinity}
             selectionInfo={selectionInfo}
             onBlockSelect={handleAdjustedBlockSelect}
             selectedBlockRange={adjustedSelectedBlockRange}
@@ -195,6 +199,7 @@ interface SegmentRendererProps {
   isCursorLine: boolean;
   cursorCol: number;
   cursorVisible: boolean;
+  cursorAffinity: "forward" | "backward";
   selectionInfo: SelectionInfo | null;
   onBlockSelect?: (startCol: number, endCol: number) => void;
   selectedBlockRange?: { startCol: number; endCol: number } | null;
@@ -207,6 +212,7 @@ function SegmentRenderer({
   isCursorLine,
   cursorCol,
   cursorVisible,
+  cursorAffinity,
   selectionInfo,
   onBlockSelect,
   selectedBlockRange,
@@ -252,6 +258,7 @@ function SegmentRenderer({
         isCursorLine={isCursorLine}
         cursorCol={cursorCol}
         cursorVisible={cursorVisible}
+        cursorAffinity={cursorAffinity}
         selectionInfo={selectionInfo}
       />
     );
@@ -265,6 +272,7 @@ function SegmentRenderer({
       isCursorLine={isCursorLine}
       cursorCol={cursorCol}
       cursorVisible={cursorVisible}
+      cursorAffinity={cursorAffinity}
       selectionInfo={selectionInfo}
     />
   );
@@ -277,6 +285,7 @@ function TextSegmentRenderer({
   isCursorLine,
   cursorCol,
   cursorVisible,
+  cursorAffinity,
   selectionInfo,
 }: {
   content: string;
@@ -285,6 +294,7 @@ function TextSegmentRenderer({
   isCursorLine: boolean;
   cursorCol: number;
   cursorVisible: boolean;
+  cursorAffinity: "forward" | "backward";
   selectionInfo: SelectionInfo | null;
 }) {
   const cursorInSegment = isCursorLine && cursorCol >= startCol && cursorCol <= endCol;
@@ -292,11 +302,34 @@ function TextSegmentRenderer({
 
   if (!selectionInfo) {
     if (cursorInSegment) {
+      if (cursorAffinity === "backward" && relativeCursorCol > 0) {
+        const prevChar = content.slice(relativeCursorCol - 1, relativeCursorCol);
+        return (
+          <>
+            <span>{content.slice(0, relativeCursorCol - 1)}</span>
+            <span style={{ whiteSpace: "nowrap" }}>
+              {prevChar}
+              <Cursor visible={cursorVisible} />
+            </span>
+            <span>{content.slice(relativeCursorCol)}</span>
+          </>
+        );
+      }
+      const nextChar = content.slice(relativeCursorCol, relativeCursorCol + 1);
+      const afterNextChar = content.slice(relativeCursorCol + 1);
+      const anchorToNextChar = nextChar !== "" && nextChar !== " ";
       return (
         <>
           <span>{content.slice(0, relativeCursorCol)}</span>
-          <Cursor visible={cursorVisible} />
-          <span>{content.slice(relativeCursorCol)}</span>
+          {anchorToNextChar ? (
+            <span style={{ whiteSpace: "nowrap" }}>
+              <Cursor visible={cursorVisible} />
+              {nextChar}
+            </span>
+          ) : (
+            <Cursor visible={cursorVisible} />
+          )}
+          <span>{anchorToNextChar ? afterNextChar : content.slice(relativeCursorCol)}</span>
         </>
       );
     }
@@ -349,6 +382,7 @@ function InlineFormatRenderer({
   isCursorLine,
   cursorCol,
   cursorVisible,
+  cursorAffinity,
   selectionInfo,
 }: {
   format: InlineFormatSegment;
@@ -357,6 +391,7 @@ function InlineFormatRenderer({
   isCursorLine: boolean;
   cursorCol: number;
   cursorVisible: boolean;
+  cursorAffinity: "forward" | "backward";
   selectionInfo: SelectionInfo | null;
 }) {
   const className = FORMAT_CLASS_MAP[format.format];
@@ -384,6 +419,7 @@ function InlineFormatRenderer({
               isCursorLine={isCursorLine}
               cursorCol={cursorCol}
               cursorVisible={cursorVisible}
+              cursorAffinity={cursorAffinity}
               selectionInfo={selectionInfo}
             />
           );
@@ -398,6 +434,7 @@ function InlineFormatRenderer({
               isCursorLine={isCursorLine}
               cursorCol={cursorCol}
               cursorVisible={cursorVisible}
+              cursorAffinity={cursorAffinity}
               selectionInfo={selectionInfo}
             />
           );

@@ -2,7 +2,7 @@ import { useState, useCallback } from "react";
 import type { Document } from "./documentModel";
 import type { CursorPosition } from "./useEditorState";
 import type { Macro, MacroContext } from "./macros";
-import { isHeadingLine, isScrollableHeading } from "./editorActions";
+import { isHeadingLine, isScrollableHeading, getTopLevelHeadingForLine } from "./editorActions";
 
 interface UseMacroModalProps {
   lines: string[];
@@ -23,6 +23,7 @@ export function useMacroModal({
     macro: Macro;
     instructions: string;
     macroInputLength: number;
+    headingKey: string | null;
   } | null>(null);
 
   const handleSelectMacro = useCallback(
@@ -87,7 +88,8 @@ export function useMacroModal({
           },
         });
 
-        setClaudeModal({ macro, instructions, macroInputLength: triggerText.length });
+        const headingKey = getTopLevelHeadingForLine(lines, cursor.line);
+        setClaudeModal({ macro, instructions, macroInputLength: triggerText.length, headingKey });
       } else if (macro.expand) {
         applyMacro(macro, inputLength);
       }

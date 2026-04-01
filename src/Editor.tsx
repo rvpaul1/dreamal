@@ -37,6 +37,7 @@ function Editor() {
     handleKeyUp: handleEditorKeyUp,
     handleClickAt,
     handleDragTo,
+    handleCursorNavTo,
     handlePaste,
     handleCopy,
     updateDocument,
@@ -51,8 +52,12 @@ function Editor() {
 
   const {
     cursorVisible,
+    cursorAffinity,
+    setCursorApproachDirection,
     getInlineBlockEndingBefore,
     getInlineBlockStartingAfter,
+    navigateWrappedLine,
+    navigateWrappedLineEdge,
     markClickInput,
     markKeyInput,
   } = useCursorBehavior({
@@ -165,6 +170,10 @@ function Editor() {
     updateDocument,
     onOpenFind: openFind,
     onOpenReplace: openReplace,
+    navigateWrappedLine,
+    navigateWrappedLineEdge,
+    setCursorApproachDirection,
+    handleCursorNavTo,
   });
 
   useEffect(() => {
@@ -253,6 +262,7 @@ function Editor() {
             selectionAnchor={selectionAnchor}
             hasSelection={hasSelection}
             cursorVisible={cursorVisible}
+            cursorAffinity={cursorAffinity}
             headingInfo={headingInfo}
             bulletInfo={getBulletInfo(lineIndex)}
             onBlockSelect={(startCol, endCol) =>
@@ -318,6 +328,7 @@ function Editor() {
         <ClaudeDelegateModal
           instructions={claudeModal.instructions}
           entryId={document.metadata.id}
+          headingKey={claudeModal.headingKey}
           onConfirm={handleClaudeConfirm}
           onCancel={handleClaudeCancel}
         />
