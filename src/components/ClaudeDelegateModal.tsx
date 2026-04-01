@@ -5,6 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 interface ClaudeDelegateModalProps {
   instructions: string;
   entryId: string;
+  headingKey: string | null;
   onConfirm: (sessionId: string) => void;
   onCancel: () => void;
 }
@@ -12,6 +13,7 @@ interface ClaudeDelegateModalProps {
 export function ClaudeDelegateModal({
   instructions,
   entryId,
+  headingKey,
   onConfirm,
   onCancel,
 }: ClaudeDelegateModalProps) {
@@ -27,21 +29,28 @@ export function ClaudeDelegateModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const entryKey = `gitDirectory_${entryId}`;
-    invoke<string | null>("get_setting", { key: entryKey }).then((entryValue) => {
-      if (entryValue) {
-        setGitDirectory(entryValue);
+    const loadGitDirectory = async () => {
+      if (headingKey !== null) {
+        const headingSettingKey = `gitDirectory_${entryId}_heading_${headingKey}`;
+        const headingValue = await invoke<string | null>("get_setting", { key: headingSettingKey });
+        if (headingValue) {
+          setGitDirectory(headingValue);
+          return;
+        }
       } else {
-        invoke<string | null>("get_setting", { key: "defaultGitDirectory" }).then(
-          (value) => {
-            if (value) {
-              setGitDirectory(value);
-            }
-          }
-        );
+        const entryValue = await invoke<string | null>("get_setting", { key: `gitDirectory_${entryId}` });
+        if (entryValue) {
+          setGitDirectory(entryValue);
+          return;
+        }
       }
-    });
-  }, [entryId]);
+      const globalValue = await invoke<string | null>("get_setting", { key: "defaultGitDirectory" });
+      if (globalValue) {
+        setGitDirectory(globalValue);
+      }
+    };
+    loadGitDirectory();
+  }, [entryId, headingKey]);
 
   const handleSelectGitDirectory = async () => {
     try {
@@ -107,10 +116,17 @@ export function ClaudeDelegateModal({
         key: "defaultGitDirectory",
         value: gitDirectory,
       });
-      await invoke("set_setting", {
-        key: `gitDirectory_${entryId}`,
-        value: gitDirectory,
-      });
+      if (headingKey !== null) {
+        await invoke("set_setting", {
+          key: `gitDirectory_${entryId}_heading_${headingKey}`,
+          value: gitDirectory,
+        });
+      } else {
+        await invoke("set_setting", {
+          key: `gitDirectory_${entryId}`,
+          value: gitDirectory,
+        });
+      }
       onConfirm(sessionId);
     } catch (e) {
       setError(`Failed to start session: ${e}`);

@@ -676,6 +676,16 @@ export function isHeadingLine(line: string): boolean {
   return HEADING_REGEX.test(line);
 }
 
+export function getTopLevelHeadingForLine(lines: string[], lineIndex: number): string | null {
+  for (let i = lineIndex; i >= 0; i--) {
+    if (getHeadingLevel(lines[i]) === 1) {
+      const match = lines[i].match(/^(?:~S\d+~ )?(?:\^ )?# (.+)$/);
+      return match ? match[1].trim() : null;
+    }
+  }
+  return null;
+}
+
 export function isCollapsedHeading(line: string): boolean {
   return /^(?:~S\d+~ )?\^ #{1,6} /.test(line);
 }

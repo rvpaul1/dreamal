@@ -328,6 +328,7 @@ function Editor() {
         <ClaudeDelegateModal
           instructions={claudeModal.instructions}
           entryId={document.metadata.id}
+          headingKey={claudeModal.headingKey}
           onConfirm={handleClaudeConfirm}
           onCancel={handleClaudeCancel}
         />

@@ -44,6 +44,7 @@ import {
   getVisualRowCount,
   moveCursorUpWrapped,
   moveCursorDownWrapped,
+  getTopLevelHeadingForLine,
 } from "./editorActions";
 
 function state(
@@ -1948,5 +1949,43 @@ describe("Wrapped Line Navigation", () => {
       const regular = moveCursorDown(s, false);
       expect(wrapped.cursor).toEqual(regular.cursor);
     });
+  });
+});
+
+describe("getTopLevelHeadingForLine", () => {
+  it("returns the level-1 heading text above the given line", () => {
+    const lines = ["# Frontend", "some task", "## Sub", "another task"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("Frontend");
+    expect(getTopLevelHeadingForLine(lines, 3)).toBe("Frontend");
+  });
+
+  it("returns the heading text when cursor is on the heading line itself", () => {
+    const lines = ["# Backend", "task"];
+    expect(getTopLevelHeadingForLine(lines, 0)).toBe("Backend");
+  });
+
+  it("returns null when no level-1 heading exists above", () => {
+    const lines = ["## Sub heading", "task"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBeNull();
+  });
+
+  it("returns null for empty document", () => {
+    expect(getTopLevelHeadingForLine([], 0)).toBeNull();
+  });
+
+  it("returns the nearest level-1 heading when multiple exist", () => {
+    const lines = ["# First", "task 1", "# Second", "task 2"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("First");
+    expect(getTopLevelHeadingForLine(lines, 3)).toBe("Second");
+  });
+
+  it("works with scrollable and collapsed heading prefixes", () => {
+    const lines = ["~S10~ # My Section", "task"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("My Section");
+  });
+
+  it("works with collapsed heading prefix", () => {
+    const lines = ["^ # Collapsed", "task"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("Collapsed");
   });
 });
