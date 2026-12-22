@@ -7,6 +7,7 @@ import {
   setScrollable,
   removeScrollable,
   toggleCollapsed,
+  getTopLevelHeadingForLine,
 } from "./lineSyntax";
 
 describe("getHeadingInfo", () => {
@@ -72,5 +73,36 @@ describe("getHiddenPrefixLength", () => {
 
   it("returns 0 for plain text", () => {
     expect(getHiddenPrefixLength("plain", false)).toBe(0);
+  });
+});
+
+describe("getTopLevelHeadingForLine", () => {
+  it("returns the level-1 heading text above the given line", () => {
+    const lines = ["# Frontend", "some task", "## Sub", "another task"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("Frontend");
+    expect(getTopLevelHeadingForLine(lines, 3)).toBe("Frontend");
+  });
+
+  it("returns the heading text when cursor is on the heading line itself", () => {
+    expect(getTopLevelHeadingForLine(["# Backend", "task"], 0)).toBe("Backend");
+  });
+
+  it("returns null when no level-1 heading exists above", () => {
+    expect(getTopLevelHeadingForLine(["## Sub heading", "task"], 1)).toBeNull();
+  });
+
+  it("returns null for empty document", () => {
+    expect(getTopLevelHeadingForLine([], 0)).toBeNull();
+  });
+
+  it("returns the nearest level-1 heading when multiple exist", () => {
+    const lines = ["# First", "task 1", "# Second", "task 2"];
+    expect(getTopLevelHeadingForLine(lines, 1)).toBe("First");
+    expect(getTopLevelHeadingForLine(lines, 3)).toBe("Second");
+  });
+
+  it("works with scrollable and collapsed heading prefixes", () => {
+    expect(getTopLevelHeadingForLine(["~S10~ # My Section", "task"], 1)).toBe("My Section");
+    expect(getTopLevelHeadingForLine(["^ # Collapsed", "task"], 1)).toBe("Collapsed");
   });
 });

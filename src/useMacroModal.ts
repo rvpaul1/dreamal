@@ -3,15 +3,18 @@ import type { EditorState } from "./editorActions";
 import { replaceBeforeCursor, replaceLine } from "./editorActions";
 import type { EditorUpdater } from "./useEditorState";
 import type { Macro, MacroContext } from "./macros";
-import { isHeadingLine, setScrollable } from "./lineSyntax";
+import { getTopLevelHeadingForLine, isHeadingLine, setScrollable } from "./lineSyntax";
 
 interface UseMacroModalProps {
+  lines: string[];
+  cursorLine: number;
   applyEdit: (updater: EditorUpdater) => void;
 }
 
 interface ClaudeModalState {
   macro: Macro;
   instructions: string;
+  headingKey: string | null;
 }
 
 export function applyScrollableMacro(
@@ -32,7 +35,7 @@ export function applyScrollableMacro(
   };
 }
 
-export function useMacroModal({ applyEdit }: UseMacroModalProps) {
+export function useMacroModal({ lines, cursorLine, applyEdit }: UseMacroModalProps) {
   const [claudeModal, setClaudeModal] = useState<ClaudeModalState | null>(null);
 
   const handleSelectMacro = useCallback(
@@ -47,7 +50,11 @@ export function useMacroModal({ applyEdit }: UseMacroModalProps) {
         const lineText = context.lineRawText;
         const instructions = lineText.slice(0, lineText.length - inputLength).trim();
         applyEdit((s) => replaceBeforeCursor(s, inputLength, macro.trigger));
-        setClaudeModal({ macro, instructions });
+        setClaudeModal({
+          macro,
+          instructions,
+          headingKey: getTopLevelHeadingForLine(lines, cursorLine),
+        });
         return;
       }
 
@@ -56,7 +63,7 @@ export function useMacroModal({ applyEdit }: UseMacroModalProps) {
         applyEdit((s) => replaceBeforeCursor(s, inputLength, expanded));
       }
     },
-    [applyEdit]
+    [applyEdit, lines, cursorLine]
   );
 
   const handleClaudeConfirm = useCallback(

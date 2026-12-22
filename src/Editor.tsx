@@ -102,7 +102,7 @@ function Editor() {
     handleSelectMacro,
     handleClaudeConfirm,
     handleClaudeCancel,
-  } = useMacroModal({ applyEdit });
+  } = useMacroModal({ lines, cursorLine: cursor.line, applyEdit });
 
   const {
     isOpen: showAutocomplete,
@@ -318,6 +318,7 @@ function Editor() {
         <ClaudeDelegateModal
           instructions={claudeModal.instructions}
           entryId={document.metadata.id}
+          headingKey={claudeModal.headingKey}
           onConfirm={handleClaudeConfirm}
           onCancel={handleClaudeCancel}
         />

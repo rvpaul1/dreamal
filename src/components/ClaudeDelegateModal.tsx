@@ -5,6 +5,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 interface ClaudeDelegateModalProps {
   instructions: string;
   entryId: string;
+  headingKey: string | null;
   onConfirm: (sessionId: string) => void;
   onCancel: () => void;
 }
@@ -12,6 +13,7 @@ interface ClaudeDelegateModalProps {
 export function ClaudeDelegateModal({
   instructions,
   entryId,
+  headingKey,
   onConfirm,
   onCancel,
 }: ClaudeDelegateModalProps) {
@@ -27,21 +29,22 @@ export function ClaudeDelegateModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const entryKey = `gitDirectory_${entryId}`;
-    invoke<string | null>("get_setting", { key: entryKey }).then((entryValue) => {
-      if (entryValue) {
-        setGitDirectory(entryValue);
-      } else {
-        invoke<string | null>("get_setting", { key: "defaultGitDirectory" }).then(
-          (value) => {
-            if (value) {
-              setGitDirectory(value);
-            }
-          }
-        );
+    const loadGitDirectory = async () => {
+      const keys = [
+        ...(headingKey !== null ? [`gitDirectory_${entryId}_heading_${headingKey}`] : []),
+        `gitDirectory_${entryId}`,
+        "defaultGitDirectory",
+      ];
+      for (const key of keys) {
+        const value = await invoke<string | null>("get_setting", { key });
+        if (value) {
+          setGitDirectory(value);
+          return;
+        }
       }
-    });
-  }, [entryId]);
+    };
+    loadGitDirectory();
+  }, [entryId, headingKey]);
 
   const handleSelectGitDirectory = async () => {
     try {
@@ -108,7 +111,10 @@ export function ClaudeDelegateModal({
         value: gitDirectory,
       });
       await invoke("set_setting", {
-        key: `gitDirectory_${entryId}`,
+        key:
+          headingKey !== null
+            ? `gitDirectory_${entryId}_heading_${headingKey}`
+            : `gitDirectory_${entryId}`,
         value: gitDirectory,
       });
       onConfirm(sessionId);

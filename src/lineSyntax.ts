@@ -79,6 +79,16 @@ export function isBulletLine(line: string): boolean {
   return BULLET_REGEX.test(line);
 }
 
+export function getTopLevelHeadingForLine(lines: string[], lineIndex: number): string | null {
+  for (let i = Math.min(lineIndex, lines.length - 1); i >= 0; i--) {
+    const info = getHeadingInfo(lines[i]);
+    if (info?.level === 1) {
+      return lines[i].slice(info.prefixLength).trim() || null;
+    }
+  }
+  return null;
+}
+
 export function getHiddenPrefixLength(line: string, isCursorLine: boolean): number {
   const heading = getHeadingInfo(line);
   if (heading && !isCursorLine) return heading.prefixLength;
