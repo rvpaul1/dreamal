@@ -28,9 +28,17 @@ describe("getDisplayOffset", () => {
     expect(getDisplayOffset(root, target, 1)).toBe(6);
   });
 
-  it("returns the total length when the target is not a text node in the root", () => {
+  it("counts text before the child offset when the target is an element in the root", () => {
+    const root = document.createElement("span");
+    root.innerHTML = "<span>abc</span><b>de</b><span>fgh</span>";
+    expect(getDisplayOffset(root, root, 0)).toBe(0);
+    expect(getDisplayOffset(root, root, 2)).toBe(5);
+  });
+
+  it("returns the total length when the target is not in the root", () => {
     const root = document.createElement("span");
     root.innerHTML = "<span>abc</span>";
-    expect(getDisplayOffset(root, root, 0)).toBe(3);
+    const outside = document.createElement("div");
+    expect(getDisplayOffset(root, outside, 0)).toBe(3);
   });
 });

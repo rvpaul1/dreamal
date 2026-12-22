@@ -38,6 +38,7 @@ export function useCursorBehavior({
   const [cursorAffinity, setCursorAffinity] = useState<"forward" | "backward">("forward");
   const pendingBackwardAffinityRef = useRef(false);
   const approachDirectionRef = useRef<ApproachDirection>("other");
+  const pendingRowOffsetRef = useRef<number | null>(null);
   const prevCursorRef = useRef(cursor);
   const lastInputWasClickRef = useRef(false);
   const linesRef = useRef(lines);
@@ -61,13 +62,19 @@ export function useCursorBehavior({
   );
 
   const rawColAtPoint = useCallback(
-    (lineEl: HTMLDivElement, line: number, x: number, y: number): number | null => {
-      const range = lineEl.ownerDocument.caretRangeFromPoint(x, y);
-      if (!range || !lineEl.contains(range.startContainer)) return null;
-      const displayCol = getDisplayOffset(getLineTextRoot(lineEl), range.startContainer, range.startOffset);
+    (lineEl: HTMLDivElement, line: number, x: number, y: number, isCursorLine = true): number | null => {
+      const textRoot = getLineTextRoot(lineEl);
+      const textRect = textRoot.getBoundingClientRect();
       const lineText = linesRef.current[line] ?? "";
-      const prefixLen = getHiddenPrefixLength(lineText, true);
-      return displayColToRawCol(lineText.slice(prefixLen), displayCol, true) + prefixLen;
+      const prefixLen = getHiddenPrefixLength(lineText, isCursorLine);
+      const clampedX = textRect.width > 0 ? Math.min(Math.max(x, textRect.left + 1), textRect.right - 1) : x;
+      const range = lineEl.ownerDocument.caretRangeFromPoint(clampedX, y);
+      if (!range || !lineEl.contains(range.startContainer)) return null;
+      if (!textRoot.contains(range.startContainer)) {
+        return clampedX <= textRect.left + 1 ? prefixLen : lineText.length;
+      }
+      const displayCol = getDisplayOffset(textRoot, range.startContainer, range.startOffset);
+      return displayColToRawCol(lineText.slice(prefixLen), displayCol, isCursorLine) + prefixLen;
     },
     []
   );
@@ -85,6 +92,16 @@ export function useCursorBehavior({
     if (pendingBackwardAffinityRef.current) {
       pendingBackwardAffinityRef.current = false;
       setCursorAffinity("backward");
+      return;
+    }
+
+    const rowOffset = pendingRowOffsetRef.current;
+    if (rowOffset !== null) {
+      pendingRowOffsetRef.current = null;
+      const geometry = getCursorGeometry(cursor.line);
+      if (geometry && Math.abs(geometry.cursorMidY - geometry.lineRect.top - rowOffset) > geometry.lineHeight / 2) {
+        setCursorAffinity((a) => (a === "forward" ? "backward" : "forward"));
+      }
       return;
     }
 
@@ -129,18 +146,32 @@ export function useCursorBehavior({
   }, [cursor.line, cursor.col, applyNavigation]);
 
   const navigateWrappedLine = useCallback(
-    (direction: "up" | "down"): CursorPosition | null => {
+    (direction: "up" | "down"): { pos: CursorPosition; rowOffset: number } | null => {
       const geometry = getCursorGeometry(cursor.line);
       if (!geometry) return null;
       const { lineEl, cursorRect, lineRect, cursorMidY, lineHeight } = geometry;
 
+      const cursorX = (cursorRect.left + cursorRect.right) / 2;
       const targetY = direction === "up" ? cursorMidY - lineHeight : cursorMidY + lineHeight;
-      if (targetY < lineRect.top || targetY > lineRect.bottom) return null;
+      if (targetY >= lineRect.top && targetY <= lineRect.bottom) {
+        const col = rawColAtPoint(lineEl, cursor.line, cursorX, targetY);
+        return col === null ? null : { pos: { line: cursor.line, col }, rowOffset: targetY - lineRect.top };
+      }
 
-      const col = rawColAtPoint(lineEl, cursor.line, cursorRect.left, targetY);
-      return col === null ? null : { line: cursor.line, col };
+      const targetLine = direction === "up" ? cursor.line - 1 : cursor.line + 1;
+      const targetEl = lineRefs.current?.get(targetLine);
+      if (!targetEl) return null;
+      const targetRect = targetEl.getBoundingClientRect();
+      if (targetRect.height === 0) return null;
+      const targetLineHeight = getLineHeight(targetEl);
+      const y =
+        direction === "up"
+          ? Math.max(targetRect.top, targetRect.bottom - targetLineHeight / 2)
+          : Math.min(targetRect.bottom, targetRect.top + targetLineHeight / 2);
+      const col = rawColAtPoint(targetEl, targetLine, cursorX, y, false);
+      return col === null ? null : { pos: { line: targetLine, col }, rowOffset: y - targetRect.top };
     },
-    [cursor.line, getCursorGeometry, rawColAtPoint]
+    [cursor.line, lineRefs, getCursorGeometry, rawColAtPoint]
   );
 
   const navigateWrappedLineEdge = useCallback(
@@ -178,11 +209,13 @@ export function useCursorBehavior({
 
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.metaKey && !e.altKey) {
         const direction = e.key === "ArrowUp" ? "up" : "down";
-        const newPos = navigateWrappedLine(direction);
-        if (newPos) {
+        const target = navigateWrappedLine(direction);
+        if (target) {
           e.preventDefault();
-          approachDirectionRef.current = direction === "down" ? "down" : "other";
-          handleCursorNavTo(newPos, e.shiftKey);
+          approachDirectionRef.current = "other";
+          const moved = target.pos.line !== cursor.line || target.pos.col !== cursor.col;
+          pendingRowOffsetRef.current = moved ? target.rowOffset : null;
+          handleCursorNavTo(target.pos, e.shiftKey);
           return true;
         }
       }
@@ -200,7 +233,7 @@ export function useCursorBehavior({
         plain && e.key === "ArrowRight" ? "right" : plain && e.key === "ArrowDown" ? "down" : "other";
       return false;
     },
-    [navigateWrappedLine, navigateWrappedLineEdge, handleCursorNavTo]
+    [cursor.line, cursor.col, navigateWrappedLine, navigateWrappedLineEdge, handleCursorNavTo]
   );
 
   const markClickInput = useCallback(() => {

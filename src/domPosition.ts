@@ -1,5 +1,11 @@
 export function getDisplayOffset(root: Node, container: Node, offset: number): number {
   const ownerDoc = root.ownerDocument ?? document;
+  if (container.nodeType !== Node.TEXT_NODE && root.contains(container)) {
+    const range = ownerDoc.createRange();
+    range.setStart(root, 0);
+    range.setEnd(container, offset);
+    return range.toString().length;
+  }
   const walker = ownerDoc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let displayCol = 0;
   let node: Node | null;
