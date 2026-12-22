@@ -1,126 +1,73 @@
 import { useState, useCallback } from "react";
-import type { Document } from "./documentModel";
-import type { CursorPosition } from "./useEditorState";
+import type { EditorState } from "./editorActions";
+import { replaceBeforeCursor, replaceLine } from "./editorActions";
+import type { EditorUpdater } from "./useEditorState";
 import type { Macro, MacroContext } from "./macros";
-import { isHeadingLine, isScrollableHeading } from "./editorActions";
+import { isHeadingLine, setScrollable } from "./lineSyntax";
 
 interface UseMacroModalProps {
-  lines: string[];
-  cursor: CursorPosition;
-  document: Document;
-  updateDocument: (doc: Document) => void;
-  applyMacro: (macro: Macro, inputLength: number) => void;
+  applyEdit: (updater: EditorUpdater) => void;
 }
 
-export function useMacroModal({
-  lines,
-  cursor,
-  document,
-  updateDocument,
-  applyMacro,
-}: UseMacroModalProps) {
-  const [claudeModal, setClaudeModal] = useState<{
-    macro: Macro;
-    instructions: string;
-    macroInputLength: number;
-  } | null>(null);
+interface ClaudeModalState {
+  macro: Macro;
+  instructions: string;
+}
+
+export function applyScrollableMacro(
+  state: EditorState,
+  inputLength: number,
+  visibleLines: number
+): EditorState {
+  const withoutInput = replaceBeforeCursor(state, inputLength, "");
+  const { line, col } = withoutInput.cursor;
+  const lineText = withoutInput.lines[line];
+  if (!isHeadingLine(lineText)) return state;
+
+  const newLineText = setScrollable(lineText, visibleLines);
+  return {
+    ...replaceLine(withoutInput, line, newLineText),
+    cursor: { line, col: Math.min(col + newLineText.length - lineText.length, newLineText.length) },
+    selectionAnchor: null,
+  };
+}
+
+export function useMacroModal({ applyEdit }: UseMacroModalProps) {
+  const [claudeModal, setClaudeModal] = useState<ClaudeModalState | null>(null);
 
   const handleSelectMacro = useCallback(
     (macro: Macro, inputLength: number, context: MacroContext) => {
       if (macro.scrollableLines != null) {
-        const { line, col } = cursor;
-        const currentLine = lines[line];
-        const beforeMacro = currentLine.slice(0, col - inputLength);
-        const afterCursor = currentLine.slice(col);
-        const lineWithoutMacro = beforeMacro + afterCursor;
-
-        if (!isHeadingLine(lineWithoutMacro)) {
-          return;
-        }
-
-        const prefix = `~S${macro.scrollableLines}~ `;
-        const stripped = isScrollableHeading(lineWithoutMacro)
-          ? lineWithoutMacro.replace(/^~S\d+~ /, "")
-          : lineWithoutMacro;
-        const newLineText = prefix + stripped;
-
-        const newLines = [...lines];
-        newLines[line] = newLineText;
-
-        const newCol = Math.min(
-          beforeMacro.length + (newLineText.length - lineWithoutMacro.length),
-          newLineText.length
-        );
-
-        updateDocument({
-          ...document,
-          editor: {
-            ...document.editor,
-            lines: newLines,
-            cursor: { line, col: newCol },
-            selectionAnchor: null,
-          },
-        });
+        const visibleLines = macro.scrollableLines;
+        applyEdit((s) => applyScrollableMacro(s, inputLength, visibleLines));
         return;
       }
 
       if (macro.trigger === "/claude") {
         const lineText = context.lineRawText;
-        const instructionsEndIndex = lineText.length - inputLength;
-        const instructions = lineText.slice(0, instructionsEndIndex).trim();
+        const instructions = lineText.slice(0, lineText.length - inputLength).trim();
+        applyEdit((s) => replaceBeforeCursor(s, inputLength, macro.trigger));
+        setClaudeModal({ macro, instructions });
+        return;
+      }
 
-        const { line, col } = cursor;
-        const currentLine = lines[line];
-        const beforeMacro = currentLine.slice(0, col - inputLength);
-        const afterCursor = currentLine.slice(col);
-        const triggerText = macro.trigger;
-        const newLines = [...lines];
-        newLines[line] = beforeMacro + triggerText + afterCursor;
-
-        updateDocument({
-          ...document,
-          editor: {
-            ...document.editor,
-            lines: newLines,
-            cursor: { line, col: beforeMacro.length + triggerText.length },
-            selectionAnchor: null,
-          },
-        });
-
-        setClaudeModal({ macro, instructions, macroInputLength: triggerText.length });
-      } else if (macro.expand) {
-        applyMacro(macro, inputLength);
+      if (macro.expand) {
+        const expanded = macro.expand();
+        applyEdit((s) => replaceBeforeCursor(s, inputLength, expanded));
       }
     },
-    [applyMacro, cursor, lines, document, updateDocument]
+    [applyEdit]
   );
 
   const handleClaudeConfirm = useCallback(
     (sessionId: string) => {
-      if (!claudeModal || !claudeModal.macro.expand) return;
-
-      const { line, col } = cursor;
-      const currentLine = lines[line];
-      const lineBeforeMacro = currentLine.slice(0, col - claudeModal.macroInputLength);
-      const lineAfterCursor = currentLine.slice(col);
-
+      if (!claudeModal?.macro.expand) return;
       const expanded = claudeModal.macro.expand({ sessionId });
-      const newLines = [...lines];
-      newLines[line] = lineBeforeMacro + expanded + lineAfterCursor;
-
-      updateDocument({
-        ...document,
-        editor: {
-          ...document.editor,
-          lines: newLines,
-          cursor: { line, col: lineBeforeMacro.length + expanded.length },
-          selectionAnchor: null,
-        },
-      });
-
+      const triggerLength = claudeModal.macro.trigger.length;
+      applyEdit((s) => replaceBeforeCursor(s, triggerLength, expanded));
       setClaudeModal(null);
     },
-    [claudeModal, cursor, lines, document, updateDocument]
+    [claudeModal, applyEdit]
   );
 
   const handleClaudeCancel = useCallback(() => {

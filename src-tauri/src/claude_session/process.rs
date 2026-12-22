@@ -1,33 +1,33 @@
-use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, Output, Stdio};
 
 #[derive(Debug)]
 pub enum ProcessError {
     SpawnFailed(String),
-    IoError(std::io::Error),
+    Io(std::io::Error),
     ProcessFailed { exit_code: Option<i32>, stderr: String },
+    InvalidProcessId,
 }
 
 impl std::fmt::Display for ProcessError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProcessError::SpawnFailed(msg) => write!(f, "Failed to spawn Claude: {}", msg),
-            ProcessError::IoError(e) => write!(f, "IO error: {}", e),
+            ProcessError::Io(e) => write!(f, "IO error: {}", e),
             ProcessError::ProcessFailed { exit_code, stderr } => {
                 write!(f, "Claude process failed (exit code: {:?}): {}", exit_code, stderr)
             }
+            ProcessError::InvalidProcessId => write!(f, "Refusing to signal an invalid process id"),
         }
     }
 }
 
 impl From<std::io::Error> for ProcessError {
     fn from(e: std::io::Error) -> Self {
-        ProcessError::IoError(e)
+        ProcessError::Io(e)
     }
 }
 
-// TODO: Make this configurable via .dreamal/allowed-commands.json in the target repo
 const ALLOWED_BASH_PATTERNS: &[&str] = &[
     "npm run test",
     "npm run test:*",
@@ -38,7 +38,6 @@ const ALLOWED_BASH_PATTERNS: &[&str] = &[
     "jest",
 ];
 
-// TODO: Make the system prompt suffix configurable via settings
 pub fn compose_instructions(
     user_instructions: &str,
     additional_instructions: Option<&str>,
@@ -92,84 +91,48 @@ pub fn build_claude_command(work_dir: &Path, instructions: &str) -> Command {
     cmd
 }
 
-pub fn spawn_claude_process(work_dir: &Path, instructions: &str) -> Result<Child, ProcessError> {
-    let mut cmd = build_claude_command(work_dir, instructions);
-
-    cmd.spawn().map_err(|e| {
-        ProcessError::SpawnFailed(format!("Failed to spawn claude process: {}", e))
-    })
-}
-
 pub fn kill_process(process_id: u32) -> Result<(), ProcessError> {
-    #[cfg(unix)]
-    {
-        use std::process::Command;
-        Command::new("kill")
-            .arg("-9")
-            .arg(process_id.to_string())
-            .output()?;
+    if process_id == 0 {
+        return Err(ProcessError::InvalidProcessId);
     }
+
+    #[cfg(unix)]
+    Command::new("kill")
+        .arg("-9")
+        .arg(process_id.to_string())
+        .output()?;
 
     #[cfg(windows)]
-    {
-        use std::process::Command;
-        Command::new("taskkill")
-            .args(["/F", "/PID", &process_id.to_string()])
-            .output()?;
-    }
+    Command::new("taskkill")
+        .args(["/F", "/PID", &process_id.to_string()])
+        .output()?;
 
     Ok(())
 }
 
-#[derive(Debug)]
-pub struct ProcessResult {
-    pub exit_status: ExitStatus,
-    pub stdout: String,
-    pub stderr: String,
-}
+pub fn run_and_wait(mut cmd: Command, on_spawn: impl FnOnce(u32)) -> Result<Output, ProcessError> {
+    let child = cmd
+        .spawn()
+        .map_err(|e| ProcessError::SpawnFailed(e.to_string()))?;
+    on_spawn(child.id());
 
-pub fn wait_for_process(mut child: Child) -> Result<ProcessResult, ProcessError> {
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(ProcessError::ProcessFailed {
+            exit_code: output.status.code(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
 
-    let stdout_content = if let Some(stdout) = stdout {
-        let reader = BufReader::new(stdout);
-        reader.lines().filter_map(|l| l.ok()).collect::<Vec<_>>().join("\n")
-    } else {
-        String::new()
-    };
-
-    let stderr_content = if let Some(stderr) = stderr {
-        let reader = BufReader::new(stderr);
-        reader.lines().filter_map(|l| l.ok()).collect::<Vec<_>>().join("\n")
-    } else {
-        String::new()
-    };
-
-    let exit_status = child.wait()?;
-
-    Ok(ProcessResult {
-        exit_status,
-        stdout: stdout_content,
-        stderr: stderr_content,
-    })
+    Ok(output)
 }
 
 pub fn run_claude_and_wait(
     work_dir: &Path,
     instructions: &str,
-) -> Result<ProcessResult, ProcessError> {
-    let child = spawn_claude_process(work_dir, instructions)?;
-    let result = wait_for_process(child)?;
-
-    if !result.exit_status.success() {
-        return Err(ProcessError::ProcessFailed {
-            exit_code: result.exit_status.code(),
-            stderr: result.stderr.clone(),
-        });
-    }
-
-    Ok(result)
+    on_spawn: impl FnOnce(u32),
+) -> Result<Output, ProcessError> {
+    run_and_wait(build_claude_command(work_dir, instructions), on_spawn)
 }
 
 #[cfg(test)]
@@ -246,42 +209,47 @@ mod tests {
     }
 
     #[test]
-    fn test_wait_for_process_success() {
-        let child = Command::new("echo")
-            .arg("hello")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+    fn test_run_and_wait_success_reports_pid() {
+        let mut cmd = Command::new("echo");
+        cmd.arg("hello").stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        let result = wait_for_process(child).unwrap();
-        assert!(result.exit_status.success());
-        assert!(result.stdout.contains("hello"));
+        let mut pid = 0;
+        let output = run_and_wait(cmd, |p| pid = p).unwrap();
+        assert!(pid > 0);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
     }
 
     #[test]
-    fn test_wait_for_process_failure() {
-        let child = Command::new("sh")
-            .arg("-c")
-            .arg("exit 1")
+    fn test_run_and_wait_failure() {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("echo oops >&2; exit 1")
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::piped());
 
-        let result = wait_for_process(child).unwrap();
-        assert!(!result.exit_status.success());
+        match run_and_wait(cmd, |_| {}) {
+            Err(ProcessError::ProcessFailed { exit_code, stderr }) => {
+                assert_eq!(exit_code, Some(1));
+                assert!(stderr.contains("oops"));
+            }
+            other => panic!("expected ProcessFailed, got {:?}", other),
+        }
     }
 
     #[test]
-    fn test_process_result_struct() {
-        let result = ProcessResult {
-            exit_status: Command::new("true").status().unwrap(),
-            stdout: "output".to_string(),
-            stderr: "".to_string(),
-        };
+    fn test_run_and_wait_does_not_deadlock_on_large_stderr() {
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg("head -c 200000 /dev/zero >&2; echo done")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-        assert!(result.exit_status.success());
-        assert_eq!(result.stdout, "output");
+        let output = run_and_wait(cmd, |_| {}).unwrap();
+        assert_eq!(output.stderr.len(), 200000);
+    }
+
+    #[test]
+    fn test_kill_process_rejects_pid_zero() {
+        assert!(matches!(kill_process(0), Err(ProcessError::InvalidProcessId)));
     }
 }

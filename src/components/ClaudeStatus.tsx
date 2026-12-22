@@ -105,99 +105,35 @@ export function ClaudeStatus({ sessionId, prUrl, __onStateChange }: ClaudeStatus
     };
   }, [sessionId]);
 
-  const handleClick = async () => {
-    if (sessionInfo?.status === "completed" && sessionInfo.pr_url) {
-      await openUrl(sessionInfo.pr_url);
-    }
-  };
+  const prLink = sessionInfo?.status === "completed" ? sessionInfo.pr_url : prUrl;
 
   if (notFound && sessionInfo?.status !== "completed") {
-    if (prUrl) {
-      const config = statusConfig.completed;
-      return (
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            padding: "2px 10px",
-            fontSize: "0.8em",
-            fontWeight: 500,
-            lineHeight: "1.5",
-            backgroundColor: config.backgroundColor,
-            color: config.color,
-            border: `1px solid ${config.borderColor}`,
-            borderRadius: "4px",
-            verticalAlign: "middle",
-            cursor: "pointer",
-            transition: "all 0.2s ease",
-          }}
-          onClick={async () => { await openUrl(prUrl); }}
-          title="Click to open PR"
-        >
-          <CheckIcon />
-          {config.label}
-        </span>
-      );
-    }
-    const config = statusConfig.not_found;
-    return (
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "6px",
-          padding: "2px 10px",
-          fontSize: "0.8em",
-          fontWeight: 500,
-          lineHeight: "1.5",
-          backgroundColor: config.backgroundColor,
-          color: config.color,
-          border: `1px solid ${config.borderColor}`,
-          borderRadius: "4px",
-          verticalAlign: "middle",
-          cursor: "default",
-          transition: "all 0.2s ease",
-        }}
-      >
-        {config.label}
-      </span>
+    return prUrl ? (
+      <StatusPill config={statusConfig.completed} onClick={() => openUrl(prUrl)} title="Click to open PR">
+        <CheckIcon />
+        {statusConfig.completed.label}
+      </StatusPill>
+    ) : (
+      <StatusPill config={statusConfig.not_found}>{statusConfig.not_found.label}</StatusPill>
     );
   }
 
   const status: SessionStatus = sessionInfo?.status ?? "initializing";
   const config = statusConfig[status];
+  const isClickable = status === "completed" && !!prLink;
 
-  const isClickable = status === "completed" && sessionInfo?.pr_url;
-
-  const baseStyle: React.CSSProperties = {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: "6px",
-    padding: "2px 10px",
-    fontSize: "0.8em",
-    fontWeight: 500,
-    lineHeight: "1.5",
-    backgroundColor: config.backgroundColor,
-    color: config.color,
-    border: `1px solid ${config.borderColor}`,
-    borderRadius: "4px",
-    verticalAlign: "middle",
-    cursor: isClickable ? "pointer" : "default",
-    transition: "all 0.2s ease",
-  };
+  const title =
+    status === "error"
+      ? sessionInfo?.error_message ?? "Unknown error"
+      : status === "completed"
+        ? "Click to open PR"
+        : sessionInfo?.instructions ?? "";
 
   return (
-    <span
-      style={baseStyle}
-      onClick={handleClick}
-      title={
-        status === "error"
-          ? sessionInfo?.error_message ?? "Unknown error"
-          : status === "completed"
-          ? "Click to open PR"
-          : sessionInfo?.instructions ?? ""
-      }
+    <StatusPill
+      config={config}
+      onClick={isClickable ? () => openUrl(prLink!) : undefined}
+      title={title}
     >
       {(status === "initializing" || status === "working") && <Spinner />}
       {status === "completed" && <CheckIcon />}
@@ -205,6 +141,43 @@ export function ClaudeStatus({ sessionId, prUrl, __onStateChange }: ClaudeStatus
       {status === "error" && sessionInfo?.error_message
         ? `Error: ${sessionInfo.error_message.slice(0, 30)}...`
         : config.label}
+    </StatusPill>
+  );
+}
+
+function StatusPill({
+  config,
+  onClick,
+  title,
+  children,
+}: {
+  config: { backgroundColor: string; color: string; borderColor: string };
+  onClick?: () => void;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <span
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "6px",
+        padding: "2px 10px",
+        fontSize: "0.8em",
+        fontWeight: 500,
+        lineHeight: "1.5",
+        backgroundColor: config.backgroundColor,
+        color: config.color,
+        border: `1px solid ${config.borderColor}`,
+        borderRadius: "4px",
+        verticalAlign: "middle",
+        cursor: onClick ? "pointer" : "default",
+        transition: "all 0.2s ease",
+      }}
+      onClick={onClick}
+      title={title}
+    >
+      {children}
     </span>
   );
 }

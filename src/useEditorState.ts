@@ -12,6 +12,7 @@ import {
   moveCursorToLineEnd,
   moveCursorToDocStart,
   moveCursorToDocEnd,
+  moveCursorTo,
   backspace,
   deleteForward,
   insertTab,
@@ -21,242 +22,202 @@ import {
   swapHeadingSectionDown,
   getHiddenLines,
   getCollapsedHiddenLines,
-  isHeadingLine,
-  isCollapsedHeading,
-  getScrollableLines,
-  removeScrollable as removeScrollablePrefix,
-  setCursor,
+  replaceLine,
   setCursorWithAnchor,
   selectAll,
   insertCharacterWithBulletCheck,
   insertNewlineWithBullet,
   indentBullet,
   outdentBullet,
-  isBulletLine,
   toggleInlineFormat,
   tryFormatUrlBeforeSpace,
   tryFormatUrlBeforeNewline,
 } from "./editorActions";
+import {
+  getScrollableLines,
+  isBulletLine,
+  isCollapsedHeading,
+  isHeadingLine,
+  removeScrollable as removeScrollablePrefix,
+  toggleCollapsed,
+} from "./lineSyntax";
 import { type Document, createDocument } from "./documentModel";
-import { type Macro } from "./macros";
 import { useUndoRedo } from "./useUndoRedo";
 
 export { posEqual, posBefore, getSelectionBounds } from "./editorActions";
 export type { CursorPosition, EditorState } from "./editorActions";
 export type { Document, DocumentMetadata } from "./documentModel";
 
+export type EditorUpdater = (state: EditorState) => EditorState;
+
+function useFocusModeHiddenLines(editor: EditorState, isOptionHeld: boolean): Set<number> {
+  const [hiddenLines, setHiddenLines] = useState<Set<number>>(new Set());
+  const wasOptionHeldRef = useRef(false);
+
+  useEffect(() => {
+    const wasOptionHeld = wasOptionHeldRef.current;
+    wasOptionHeldRef.current = isOptionHeld;
+
+    if (!isOptionHeld) {
+      if (wasOptionHeld) setHiddenLines(new Set());
+      return;
+    }
+    if (wasOptionHeld) return;
+
+    const { cursor, selectionAnchor, lines } = editor;
+    const selectionRange = selectionAnchor
+      ? {
+          start: Math.min(cursor.line, selectionAnchor.line),
+          end: Math.max(cursor.line, selectionAnchor.line),
+        }
+      : undefined;
+
+    const rangeStart = selectionRange?.start ?? cursor.line;
+    const rangeEnd = selectionRange?.end ?? cursor.line;
+    const hasHeadingInRange = lines
+      .slice(rangeStart, rangeEnd + 1)
+      .some((line) => isHeadingLine(line));
+
+    setHiddenLines(
+      hasHeadingInRange ? getHiddenLines(editor, cursor.line, selectionRange) : new Set()
+    );
+  }, [isOptionHeld, editor]);
+
+  return hiddenLines;
+}
+
 export function useEditorState() {
   const [document, setDocument] = useState<Document>(() =>
     createDocument(createInitialState())
   );
-  const [isOptionHeld, setIsOptionHeld] = useState(false);
-  const [hiddenLines, setHiddenLines] = useState<Set<number>>(new Set());
-  const { pushState, undo, redo, clear: clearHistory } = useUndoRedo();
   const documentRef = useRef(document);
-  documentRef.current = document;
+  const [isOptionHeld, setIsOptionHeld] = useState(false);
+  const { pushState, undo, redo, clear: clearHistory } = useUndoRedo();
+  const { lines } = document.editor;
+
+  const focusModeHiddenLines = useFocusModeHiddenLines(document.editor, isOptionHeld);
+
   const collapsedHeadings = useMemo(() => {
     const collapsed = new Set<number>();
-    for (let i = 0; i < document.editor.lines.length; i++) {
-      if (isCollapsedHeading(document.editor.lines[i])) {
-        collapsed.add(i);
-      }
-    }
+    lines.forEach((line, i) => {
+      if (isCollapsedHeading(line)) collapsed.add(i);
+    });
     return collapsed;
-  }, [document.editor.lines]);
+  }, [lines]);
 
   const scrollableHeadings = useMemo(() => {
     const map = new Map<number, number>();
-    for (let i = 0; i < document.editor.lines.length; i++) {
-      const scrollLines = getScrollableLines(document.editor.lines[i]);
-      if (scrollLines != null) {
-        map.set(i, scrollLines);
-      }
-    }
+    lines.forEach((line, i) => {
+      const scrollLines = getScrollableLines(line);
+      if (scrollLines != null) map.set(i, scrollLines);
+    });
     return map;
-  }, [document.editor.lines]);
+  }, [lines]);
 
   const allHiddenLines = useMemo(() => {
-    const collapsedHidden = getCollapsedHiddenLines(document.editor.lines, collapsedHeadings);
-    const merged = new Set(hiddenLines);
-    for (const line of collapsedHidden) {
-      merged.add(line);
-    }
+    const merged = getCollapsedHiddenLines(lines, collapsedHeadings);
+    for (const line of focusModeHiddenLines) merged.add(line);
     return merged;
-  }, [document.editor.lines, collapsedHeadings, hiddenLines]);
+  }, [lines, collapsedHeadings, focusModeHiddenLines]);
 
-  const prevOptionHeldRef = useRef(false);
+  const commit = useCallback((doc: Document) => {
+    documentRef.current = doc;
+    setDocument(doc);
+  }, []);
 
-  const hasSelection = checkHasSelection(document.editor);
-
-  useEffect(() => {
-    const wasOptionHeld = prevOptionHeldRef.current;
-    prevOptionHeldRef.current = isOptionHeld;
-
-    if (!isOptionHeld) {
-      if (wasOptionHeld) {
-        setHiddenLines(new Set());
-      }
-      return;
-    }
-
-    if (wasOptionHeld) {
-      return;
-    }
-
-    const { cursor, selectionAnchor, lines } = document.editor;
-    const cursorLine = cursor.line;
-
-    let selectionRange: { start: number; end: number } | undefined;
-    if (selectionAnchor) {
-      const startLine = Math.min(cursor.line, selectionAnchor.line);
-      const endLine = Math.max(cursor.line, selectionAnchor.line);
-      selectionRange = { start: startLine, end: endLine };
-    }
-
-    const rangeStart = selectionRange?.start ?? cursorLine;
-    const rangeEnd = selectionRange?.end ?? cursorLine;
-    let hasHeadingInRange = false;
-    for (let i = rangeStart; i <= rangeEnd; i++) {
-      if (isHeadingLine(lines[i])) {
-        hasHeadingInRange = true;
-        break;
-      }
-    }
-
-    if (!hasHeadingInRange) {
-      setHiddenLines(new Set());
-      return;
-    }
-
-    setHiddenLines(getHiddenLines(document.editor, cursorLine, selectionRange));
-  }, [isOptionHeld, document.editor]);
-
-  const updateEditorWithHistory = useCallback(
-    (updater: (state: EditorState) => EditorState) => {
-      setDocument((doc) => {
-        pushState(doc.editor);
-        return {
-          ...doc,
-          editor: updater(doc.editor),
-        };
-      });
+  const applyEdit = useCallback(
+    (updater: EditorUpdater) => {
+      const doc = documentRef.current;
+      const next = updater(doc.editor);
+      if (next === doc.editor) return;
+      pushState(doc.editor);
+      commit({ ...doc, editor: next });
     },
-    [pushState]
+    [commit, pushState]
   );
 
-  const updateEditorNoHistory = useCallback(
-    (updater: (state: EditorState) => EditorState) => {
-      setDocument((doc) => ({
-        ...doc,
-        editor: updater(doc.editor),
-      }));
+  const applyNavigation = useCallback(
+    (updater: EditorUpdater) => {
+      const doc = documentRef.current;
+      const next = updater(doc.editor);
+      if (next === doc.editor) return;
+      commit({ ...doc, editor: next });
     },
-    []
+    [commit]
   );
 
-  const updateEditorWithUrlCheck = useCallback(
-    (
-      firstUpdate: (state: EditorState) => EditorState,
-      urlCheck: (state: EditorState) => EditorState | null
-    ) => {
-      const preState = documentRef.current.editor;
-      pushState(preState);
-      const intermediate = firstUpdate(preState);
-      const withUrl = urlCheck(intermediate);
-      if (withUrl) {
-        pushState(intermediate);
-        setDocument((doc) => ({ ...doc, editor: withUrl }));
-      } else {
-        setDocument((doc) => ({ ...doc, editor: intermediate }));
-      }
+  const applyEditWithUrlCheck = useCallback(
+    (edit: EditorUpdater, urlCheck: (state: EditorState) => EditorState | null) => {
+      applyEdit(edit);
+      const formatted = urlCheck(documentRef.current.editor);
+      if (formatted) applyEdit(() => formatted);
     },
-    [pushState]
+    [applyEdit]
+  );
+
+  const loadDocument = useCallback(
+    (doc: Document) => {
+      clearHistory();
+      commit(doc);
+    },
+    [clearHistory, commit]
+  );
+
+  const updateMetadata = useCallback(
+    (metadata: Document["metadata"]) => {
+      const doc = documentRef.current;
+      if (doc.metadata.id !== metadata.id) return;
+      commit({ ...doc, metadata });
+    },
+    [commit]
   );
 
   const handleUndo = useCallback(() => {
-    const previous = undo(documentRef.current.editor);
-    if (!previous) return;
-    setDocument((doc) => ({ ...doc, editor: previous }));
-  }, [undo]);
+    const doc = documentRef.current;
+    const previous = undo(doc.editor);
+    if (previous) commit({ ...doc, editor: previous });
+  }, [undo, commit]);
 
   const handleRedo = useCallback(() => {
-    const next = redo(documentRef.current.editor);
-    if (!next) return;
-    setDocument((doc) => ({ ...doc, editor: next }));
-  }, [redo]);
+    const doc = documentRef.current;
+    const next = redo(doc.editor);
+    if (next) commit({ ...doc, editor: next });
+  }, [redo, commit]);
 
   const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent, currentHiddenLines: Set<number>) => {
+    (e: React.KeyboardEvent) => {
       if (e.key === "Alt") {
         setIsOptionHeld(true);
       }
 
+      const isShift = e.shiftKey;
+
       if (e.altKey && !e.shiftKey && !e.metaKey) {
-        if (e.key === "ArrowUp") {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
           e.preventDefault();
-          updateEditorWithHistory((s) => swapHeadingSectionUp(s, currentHiddenLines));
-          return;
-        }
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          updateEditorWithHistory((s) => swapHeadingSectionDown(s, currentHiddenLines));
-          return;
+          const swap = e.key === "ArrowUp" ? swapHeadingSectionUp : swapHeadingSectionDown;
+          applyEdit((s) => swap(s, focusModeHiddenLines));
         }
         return;
       }
 
       if (e.metaKey && !e.altKey && !e.ctrlKey) {
-        if (e.key === "z" && !e.shiftKey) {
+        const commands: Record<string, () => void> = {
+          z: isShift ? handleRedo : handleUndo,
+          x: () => applyEdit((s) => toggleInlineFormat(s, "~~")),
+          a: () => applyNavigation(selectAll),
+          b: () => applyEdit((s) => toggleInlineFormat(s, "**")),
+          i: () => applyEdit((s) => toggleInlineFormat(s, "*")),
+          u: () => applyEdit((s) => toggleInlineFormat(s, "__")),
+          ArrowLeft: () => applyNavigation((s) => moveCursorToLineStart(s, isShift)),
+          ArrowRight: () => applyNavigation((s) => moveCursorToLineEnd(s, isShift)),
+          ArrowUp: () => applyNavigation((s) => moveCursorToDocStart(s, isShift)),
+          ArrowDown: () => applyNavigation((s) => moveCursorToDocEnd(s, isShift)),
+        };
+        const command = commands[e.key];
+        if (command && (e.key !== "x" || isShift)) {
           e.preventDefault();
-          handleUndo();
-          return;
-        }
-        if (e.key === "z" && e.shiftKey) {
-          e.preventDefault();
-          handleRedo();
-          return;
-        }
-
-        if (e.shiftKey && e.key === "x") {
-          e.preventDefault();
-          updateEditorWithHistory((s) => toggleInlineFormat(s, "~~"));
-          return;
-        }
-
-        const isShift = e.shiftKey;
-        switch (e.key) {
-          case "a":
-            e.preventDefault();
-            updateEditorNoHistory(selectAll);
-            return;
-          case "b":
-            e.preventDefault();
-            updateEditorWithHistory((s) => toggleInlineFormat(s, "**"));
-            return;
-          case "i":
-            e.preventDefault();
-            updateEditorWithHistory((s) => toggleInlineFormat(s, "*"));
-            return;
-          case "u":
-            e.preventDefault();
-            updateEditorWithHistory((s) => toggleInlineFormat(s, "__"));
-            return;
-          case "ArrowLeft":
-            e.preventDefault();
-            updateEditorNoHistory((s) => moveCursorToLineStart(s, isShift));
-            return;
-          case "ArrowRight":
-            e.preventDefault();
-            updateEditorNoHistory((s) => moveCursorToLineEnd(s, isShift));
-            return;
-          case "ArrowUp":
-            e.preventDefault();
-            updateEditorNoHistory((s) => moveCursorToDocStart(s, isShift));
-            return;
-          case "ArrowDown":
-            e.preventDefault();
-            updateEditorNoHistory((s) => moveCursorToDocEnd(s, isShift));
-            return;
+          command();
         }
         return;
       }
@@ -265,73 +226,59 @@ export function useEditorState() {
         return;
       }
 
-      const isShift = e.shiftKey;
-
       switch (e.key) {
         case "ArrowLeft":
           e.preventDefault();
-          updateEditorNoHistory((s) => moveCursorLeft(s, isShift));
+          applyNavigation((s) => moveCursorLeft(s, isShift));
           break;
         case "ArrowRight":
           e.preventDefault();
-          updateEditorNoHistory((s) => moveCursorRight(s, isShift));
+          applyNavigation((s) => moveCursorRight(s, isShift));
           break;
         case "ArrowUp":
           e.preventDefault();
-          updateEditorNoHistory((s) => moveCursorUp(s, isShift));
+          applyNavigation((s) => moveCursorUp(s, isShift));
           break;
         case "ArrowDown":
           e.preventDefault();
-          updateEditorNoHistory((s) => moveCursorDown(s, isShift));
+          applyNavigation((s) => moveCursorDown(s, isShift));
           break;
         case "Backspace":
           e.preventDefault();
-          updateEditorWithHistory(backspace);
+          applyEdit(backspace);
           break;
         case "Delete":
           e.preventDefault();
-          updateEditorWithHistory(deleteForward);
+          applyEdit(deleteForward);
           break;
         case "Tab":
           e.preventDefault();
-          if (isShift) {
-            updateEditorWithHistory((s) => {
-              if (isBulletLine(s.lines[s.cursor.line])) {
-                return outdentBullet(s);
-              }
-              return s;
-            });
-          } else {
-            updateEditorWithHistory((s) => {
-              if (isBulletLine(s.lines[s.cursor.line])) {
-                return indentBullet(s);
-              }
-              return insertTab(s);
-            });
-          }
+          applyEdit((s) => {
+            const onBullet = isBulletLine(s.lines[s.cursor.line]);
+            if (isShift) return onBullet ? outdentBullet(s) : s;
+            return onBullet ? indentBullet(s) : insertTab(s);
+          });
           break;
         case " ":
           e.preventDefault();
-          updateEditorWithUrlCheck(
+          applyEditWithUrlCheck(
             (s) => insertCharacterWithBulletCheck(s, " "),
             tryFormatUrlBeforeSpace
           );
           break;
         case "Enter":
           e.preventDefault();
-          updateEditorWithUrlCheck(insertNewlineWithBullet, tryFormatUrlBeforeNewline);
-          break;
-        case "Shift":
+          applyEditWithUrlCheck(insertNewlineWithBullet, tryFormatUrlBeforeNewline);
           break;
         default:
           if (e.key.length === 1) {
             e.preventDefault();
-            updateEditorWithHistory((s) => insertCharacterWithBulletCheck(s, e.key));
+            applyEdit((s) => insertCharacterWithBulletCheck(s, e.key));
           }
           break;
       }
     },
-    [updateEditorWithHistory, updateEditorNoHistory, updateEditorWithUrlCheck, handleUndo, handleRedo]
+    [applyEdit, applyNavigation, applyEditWithUrlCheck, handleUndo, handleRedo, focusModeHiddenLines]
   );
 
   const handleKeyUp = useCallback((e: React.KeyboardEvent) => {
@@ -340,129 +287,60 @@ export function useEditorState() {
     }
   }, []);
 
-  const updateDocument = useCallback((docOrUpdater: Document | ((prev: Document) => Document)) => {
-    setDocument(docOrUpdater);
-    clearHistory();
-  }, [clearHistory]);
-
-  const updateMetadata = useCallback((metadata: Document["metadata"]) => {
-    setDocument((doc) => ({ ...doc, metadata }));
+  const handleBlur = useCallback(() => {
+    setIsOptionHeld(false);
   }, []);
-
-  const applyMacro = useCallback(
-    (macro: Macro, inputLength: number) => {
-      if (!macro.expand) return;
-
-      updateEditorWithHistory((state) => {
-        const { line, col } = state.cursor;
-        const currentLine = state.lines[line];
-        const expanded = macro.expand!();
-
-        const beforeMacro = currentLine.slice(0, col - inputLength);
-        const afterCursor = currentLine.slice(col);
-
-        const newLines = [...state.lines];
-        newLines[line] = beforeMacro + expanded + afterCursor;
-
-        return {
-          ...state,
-          lines: newLines,
-          cursor: { line, col: beforeMacro.length + expanded.length },
-        };
-      });
-    },
-    [updateEditorWithHistory]
-  );
 
   const handleCursorNavTo = useCallback(
     (pos: CursorPosition, isShift: boolean) => {
-      updateEditorNoHistory((s) => {
-        const clampedLine = Math.max(0, Math.min(pos.line, s.lines.length - 1));
-        const clampedCol = Math.max(0, Math.min(pos.col, s.lines[clampedLine].length));
-        const newPos = { line: clampedLine, col: clampedCol };
-        if (isShift) {
-          return {
-            ...s,
-            cursor: newPos,
-            selectionAnchor: s.selectionAnchor ?? s.cursor,
-          };
-        }
-        return { ...s, cursor: newPos, selectionAnchor: null };
-      });
+      applyNavigation((s) => moveCursorTo(s, pos, isShift));
     },
-    [updateEditorNoHistory]
+    [applyNavigation]
   );
 
   const handleClickAt = useCallback(
-    (pos: CursorPosition) => {
-      updateEditorNoHistory((s) => setCursor(s, pos));
-    },
-    [updateEditorNoHistory]
+    (pos: CursorPosition) => handleCursorNavTo(pos, false),
+    [handleCursorNavTo]
   );
 
   const handleDragTo = useCallback(
     (pos: CursorPosition, anchor: CursorPosition) => {
-      updateEditorNoHistory((s) => setCursorWithAnchor(s, pos, anchor));
+      applyNavigation((s) => setCursorWithAnchor(s, pos, anchor));
     },
-    [updateEditorNoHistory]
+    [applyNavigation]
   );
 
   const handlePaste = useCallback(
-    (text: string) => {
-      updateEditorWithHistory((s) => insertText(s, text));
-    },
-    [updateEditorWithHistory]
+    (text: string) => applyEdit((s) => insertText(s, text)),
+    [applyEdit]
   );
 
-  const handleCopy = useCallback((): string => {
-    return getSelectedText(document.editor);
-  }, [document.editor]);
+  const handleCopy = useCallback(
+    (): string => getSelectedText(documentRef.current.editor),
+    []
+  );
 
-  const toggleHeadingCollapse = useCallback((lineIndex: number) => {
-    updateEditorWithHistory((state) => {
-      const line = state.lines[lineIndex];
-      if (!line) return state;
-      const newLines = [...state.lines];
-      if (isCollapsedHeading(line)) {
-        const scrollableMatch = line.match(/^(~S\d+~ )\^ /);
-        if (scrollableMatch) {
-          newLines[lineIndex] = scrollableMatch[1] + line.slice(scrollableMatch[0].length);
-        } else {
-          newLines[lineIndex] = line.slice(2);
-        }
-      } else if (isHeadingLine(line)) {
-        const scrollableMatch = line.match(/^(~S\d+~ )/);
-        if (scrollableMatch) {
-          newLines[lineIndex] = scrollableMatch[1] + "^ " + line.slice(scrollableMatch[0].length);
-        } else {
-          newLines[lineIndex] = "^ " + line;
-        }
-      } else {
-        return state;
-      }
-      return { ...state, lines: newLines };
-    });
-  }, [updateEditorWithHistory]);
+  const toggleHeadingCollapse = useCallback(
+    (lineIndex: number) => {
+      applyEdit((s) => replaceLine(s, lineIndex, toggleCollapsed(s.lines[lineIndex] ?? "")));
+    },
+    [applyEdit]
+  );
 
-  const removeScrollable = useCallback((lineIndex: number) => {
-    updateEditorWithHistory((state) => {
-      const line = state.lines[lineIndex];
-      if (!line) return state;
-      const newLine = removeScrollablePrefix(line);
-      if (newLine === line) return state;
-      const newLines = [...state.lines];
-      newLines[lineIndex] = newLine;
-      return { ...state, lines: newLines };
-    });
-  }, [updateEditorWithHistory]);
+  const removeScrollable = useCallback(
+    (lineIndex: number) => {
+      applyEdit((s) => replaceLine(s, lineIndex, removeScrollablePrefix(s.lines[lineIndex] ?? "")));
+    },
+    [applyEdit]
+  );
 
   return {
     document,
-    lines: document.editor.lines,
+    lines,
     cursor: document.editor.cursor,
     selectionAnchor: document.editor.selectionAnchor,
-    hasSelection,
-    hiddenLines,
+    hasSelection: checkHasSelection(document.editor),
+    focusModeHiddenLines,
     collapsedHeadings,
     scrollableHeadings,
     allHiddenLines,
@@ -470,13 +348,15 @@ export function useEditorState() {
     removeScrollable,
     handleKeyDown,
     handleKeyUp,
+    handleBlur,
     handleClickAt,
     handleDragTo,
     handleCursorNavTo,
     handlePaste,
     handleCopy,
-    updateDocument,
+    applyEdit,
+    applyNavigation,
+    loadDocument,
     updateMetadata,
-    applyMacro,
   };
 }

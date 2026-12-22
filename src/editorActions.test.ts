@@ -28,23 +28,21 @@ import {
   createInitialState,
   swapLineUp,
   swapLineDown,
-  getHeadingLevel,
-  isHeadingLine,
-  isCollapsedHeading,
   getHiddenLines,
   getCollapsedHiddenLines,
   swapHeadingSectionUp,
   swapHeadingSectionDown,
-  parseMarkdownLinks,
   toggleInlineFormat,
   isUrlOrDomain,
   tryFormatUrlBeforeSpace,
   tryFormatUrlBeforeNewline,
-  getVisualRow,
-  getVisualRowCount,
-  moveCursorUpWrapped,
-  moveCursorDownWrapped,
+  moveCursorTo,
+  replaceRange,
+  replaceBeforeCursor,
+  replaceLine,
 } from "./editorActions";
+import { applyScrollableMacro } from "./useMacroModal";
+import { getHeadingLevel, isHeadingLine, isCollapsedHeading } from "./lineSyntax";
 
 function state(
   lines: string[],
@@ -1393,61 +1391,6 @@ describe("Heading Functions", () => {
     });
   });
 
-  describe("parseMarkdownLinks", () => {
-    it("returns empty array for text without links", () => {
-      expect(parseMarkdownLinks("hello world")).toEqual([]);
-    });
-
-    it("parses a single markdown link", () => {
-      const result = parseMarkdownLinks("[Google](https://google.com)");
-      expect(result).toEqual([
-        { text: "Google", url: "https://google.com", startCol: 0, endCol: 28 },
-      ]);
-    });
-
-    it("parses link with surrounding text", () => {
-      const result = parseMarkdownLinks("Visit [Google](https://google.com) for search");
-      expect(result).toEqual([
-        { text: "Google", url: "https://google.com", startCol: 6, endCol: 34 },
-      ]);
-    });
-
-    it("parses multiple links in same text", () => {
-      const result = parseMarkdownLinks("[A](http://a.com) and [B](http://b.com)");
-      expect(result).toHaveLength(2);
-      expect(result[0].text).toBe("A");
-      expect(result[0].url).toBe("http://a.com");
-      expect(result[1].text).toBe("B");
-      expect(result[1].url).toBe("http://b.com");
-    });
-
-    it("parses link with empty text", () => {
-      const result = parseMarkdownLinks("[](https://example.com)");
-      expect(result).toEqual([
-        { text: "", url: "https://example.com", startCol: 0, endCol: 23 },
-      ]);
-    });
-
-    it("parses link with empty url", () => {
-      const result = parseMarkdownLinks("[text]()");
-      expect(result).toEqual([
-        { text: "text", url: "", startCol: 0, endCol: 8 },
-      ]);
-    });
-
-    it("does not match incomplete link syntax", () => {
-      expect(parseMarkdownLinks("[text]")).toEqual([]);
-      expect(parseMarkdownLinks("[text](")).toEqual([]);
-      expect(parseMarkdownLinks("(url)")).toEqual([]);
-    });
-
-    it("returns correct column positions for links after other content", () => {
-      const result = parseMarkdownLinks("prefix [link](url) suffix");
-      expect(result[0].startCol).toBe(7);
-      expect(result[0].endCol).toBe(18);
-    });
-  });
-
   describe("toggleInlineFormat", () => {
     describe("with no selection", () => {
       it("inserts marker pair and places cursor between them (bold)", () => {
@@ -1744,209 +1687,63 @@ describe("URL detection and formatting", () => {
   });
 });
 
-describe("Wrapped Line Navigation", () => {
-  describe("getVisualRow", () => {
-    it("returns 0 for any column when lineWidth is 0", () => {
-      expect(getVisualRow(0, 0)).toBe(0);
-      expect(getVisualRow(50, 0)).toBe(0);
-    });
-
-    it("returns 0 for columns within the first visual row", () => {
-      expect(getVisualRow(0, 10)).toBe(0);
-      expect(getVisualRow(9, 10)).toBe(0);
-    });
-
-    it("returns 1 for columns at the start of the second visual row", () => {
-      expect(getVisualRow(10, 10)).toBe(1);
-      expect(getVisualRow(19, 10)).toBe(1);
-    });
-
-    it("returns correct row for arbitrary columns", () => {
-      expect(getVisualRow(25, 10)).toBe(2);
-      expect(getVisualRow(30, 10)).toBe(3);
-    });
+describe("moveCursorTo", () => {
+  it("clamps the target position", () => {
+    const s = state(["abc", "de"], cursor(0, 0));
+    expect(moveCursorTo(s, cursor(5, 10), false).cursor).toEqual(cursor(1, 2));
   });
 
-  describe("getVisualRowCount", () => {
-    it("returns 1 for empty line", () => {
-      expect(getVisualRowCount(0, 10)).toBe(1);
-    });
-
-    it("returns 1 when line fits within one visual row", () => {
-      expect(getVisualRowCount(10, 10)).toBe(1);
-      expect(getVisualRowCount(5, 10)).toBe(1);
-    });
-
-    it("returns 2 for a line slightly longer than one visual row", () => {
-      expect(getVisualRowCount(11, 10)).toBe(2);
-      expect(getVisualRowCount(20, 10)).toBe(2);
-    });
-
-    it("returns correct count for longer lines", () => {
-      expect(getVisualRowCount(21, 10)).toBe(3);
-      expect(getVisualRowCount(30, 10)).toBe(3);
-    });
+  it("extends the selection with shift", () => {
+    const s = state(["abc"], cursor(0, 1));
+    const result = moveCursorTo(s, cursor(0, 3), true);
+    expect(result.selectionAnchor).toEqual(cursor(0, 1));
+    expect(result.cursor).toEqual(cursor(0, 3));
   });
 
-  describe("moveCursorUpWrapped", () => {
-    it("moves to visual row above within the same line", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 15));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 5));
-      expect(result.selectionAnchor).toBeNull();
-    });
-
-    it("moves to previous line when on first visual row", () => {
-      const s = state(["previous line", "abcdefghij"], cursor(1, 5));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 5));
-    });
-
-    it("moves to the last visual row of the previous line", () => {
-      const s = state(["abcdefghijklmnopqrst", "line2"], cursor(1, 3));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 13));
-    });
-
-    it("stays at document start when on first line first visual row", () => {
-      const s = state(["abcdefghij"], cursor(0, 3));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 0));
-    });
-
-    it("preserves visual column when moving up", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 25));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 15));
-    });
-
-    it("clamps to line end when visual column exceeds previous visual row length", () => {
-      const s = state(["abcde", "abcdefghijkl"], cursor(1, 12));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(1, 2));
-    });
-
-    it("clamps to previous line end when visual col exceeds its length", () => {
-      const s = state(["abc", "abcdefghij"], cursor(1, 8));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 3));
-    });
-
-    it("handles shift for selection extension within same line", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 15));
-      const result = moveCursorUpWrapped(s, 10, true);
-      expect(result.cursor).toEqual(cursor(0, 5));
-      expect(result.selectionAnchor).toEqual(cursor(0, 15));
-    });
-
-    it("preserves existing selection anchor on shift", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 15), cursor(0, 19));
-      const result = moveCursorUpWrapped(s, 10, true);
-      expect(result.cursor).toEqual(cursor(0, 5));
-      expect(result.selectionAnchor).toEqual(cursor(0, 19));
-    });
-
-    it("clears selection on non-shift move", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 15), cursor(0, 19));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.selectionAnchor).toBeNull();
-    });
-
-    it("cursor at beginning of second visual row moves to beginning of first visual row", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 10));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 0));
-    });
-
-    it("cursor at end of second visual row moves to end of first visual row", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 19));
-      const result = moveCursorUpWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 9));
-    });
-
-    it("falls back to moveCursorUp behavior when lineWidth is 0", () => {
-      const s = state(["line one", "line two"], cursor(1, 4));
-      const wrapped = moveCursorUpWrapped(s, 0, false);
-      const regular = moveCursorUp(s, false);
-      expect(wrapped.cursor).toEqual(regular.cursor);
-    });
-  });
-
-  describe("moveCursorDownWrapped", () => {
-    it("moves to visual row below within the same line", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 5));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 15));
-      expect(result.selectionAnchor).toBeNull();
-    });
-
-    it("moves to next line when on last visual row", () => {
-      const s = state(["abcdefghij", "next line"], cursor(0, 5));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(1, 5));
-    });
-
-    it("stays at document end when on last line last visual row", () => {
-      const s = state(["abcdefghij"], cursor(0, 8));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 10));
-    });
-
-    it("preserves visual column when moving down", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 5));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 15));
-    });
-
-    it("clamps to line end when visual column exceeds next visual row length", () => {
-      const s = state(["abcdefghijklmnop"], cursor(0, 8));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 16));
-    });
-
-    it("clamps to next line end when visual col exceeds its length", () => {
-      const s = state(["abcdefghij", "abc"], cursor(0, 8));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(1, 3));
-    });
-
-    it("handles shift for selection extension within same line", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 5));
-      const result = moveCursorDownWrapped(s, 10, true);
-      expect(result.cursor).toEqual(cursor(0, 15));
-      expect(result.selectionAnchor).toEqual(cursor(0, 5));
-    });
-
-    it("preserves existing selection anchor on shift", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 5), cursor(0, 0));
-      const result = moveCursorDownWrapped(s, 10, true);
-      expect(result.cursor).toEqual(cursor(0, 15));
-      expect(result.selectionAnchor).toEqual(cursor(0, 0));
-    });
-
-    it("clears selection on non-shift move", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 5), cursor(0, 0));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.selectionAnchor).toBeNull();
-    });
-
-    it("cursor at beginning of first visual row moves to beginning of second visual row", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 0));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 10));
-    });
-
-    it("cursor at end of first visual row moves to end of second visual row", () => {
-      const s = state(["abcdefghijklmnopqrst"], cursor(0, 9));
-      const result = moveCursorDownWrapped(s, 10, false);
-      expect(result.cursor).toEqual(cursor(0, 19));
-    });
-
-    it("falls back to moveCursorDown behavior when lineWidth is 0", () => {
-      const s = state(["line one", "line two"], cursor(0, 4));
-      const wrapped = moveCursorDownWrapped(s, 0, false);
-      const regular = moveCursorDown(s, false);
-      expect(wrapped.cursor).toEqual(regular.cursor);
-    });
+  it("clears the selection without shift", () => {
+    const s = state(["abc"], cursor(0, 1), cursor(0, 0));
+    expect(moveCursorTo(s, cursor(0, 2), false).selectionAnchor).toBeNull();
   });
 });
+
+describe("replace helpers", () => {
+  it("replaceRange replaces columns and puts the cursor after the text", () => {
+    const s = state(["hello world"], cursor(0, 0));
+    const result = replaceRange(s, 0, 6, 11, "there");
+    expect(result.lines).toEqual(["hello there"]);
+    expect(result.cursor).toEqual(cursor(0, 11));
+  });
+
+  it("replaceBeforeCursor swaps typed input for an expansion", () => {
+    const s = state(["go /date now"], cursor(0, 8));
+    const result = replaceBeforeCursor(s, 5, "Today");
+    expect(result.lines).toEqual(["go Today now"]);
+    expect(result.cursor).toEqual(cursor(0, 8));
+  });
+
+  it("replaceLine returns the same state when nothing changes", () => {
+    const s = state(["same"], cursor(0, 0));
+    expect(replaceLine(s, 0, "same")).toBe(s);
+    expect(replaceLine(s, 5, "x")).toBe(s);
+  });
+});
+
+describe("applyScrollableMacro", () => {
+  it("adds the scrollable prefix to a heading and removes the macro input", () => {
+    const s = state(["# Notes/scrollable5"], cursor(0, 19));
+    const result = applyScrollableMacro(s, 12, 5);
+    expect(result.lines).toEqual(["~S5~ # Notes"]);
+    expect(result.cursor).toEqual(cursor(0, 12));
+  });
+
+  it("replaces an existing scrollable prefix", () => {
+    const s = state(["~S5~ # Notes/scrollable20"], cursor(0, 25));
+    expect(applyScrollableMacro(s, 13, 20).lines).toEqual(["~S20~ # Notes"]);
+  });
+
+  it("does nothing on a non-heading line", () => {
+    const s = state(["text/scrollable"], cursor(0, 15));
+    expect(applyScrollableMacro(s, 11, 20)).toBe(s);
+  });
+});
+

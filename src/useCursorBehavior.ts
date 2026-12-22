@@ -1,95 +1,79 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
-import { parseLineSegments } from "./jsxBlocks";
-import type { CursorPosition, Document } from "./useEditorState";
-import { getBulletInfo } from "./editorActions";
+import { getAtomicRanges } from "./jsxBlocks";
+import type { CursorPosition, EditorUpdater } from "./useEditorState";
+import { getHiddenPrefixLength } from "./lineSyntax";
 import { displayColToRawCol } from "./useMouseSelection";
+import { getDisplayOffset, getLineHeight, getLineTextRoot } from "./domPosition";
+
+type ApproachDirection = "right" | "down" | "other";
 
 interface UseCursorBehaviorProps {
   lines: string[];
   cursor: CursorPosition;
-  document: Document;
-  updateDocument: (doc: Document) => void;
-  lineRefs: React.MutableRefObject<Map<number, HTMLDivElement>>;
-  hiddenLines: Set<number>;
+  lineRefs: React.RefObject<Map<number, HTMLDivElement>>;
+  focusModeHiddenLines: Set<number>;
+  applyNavigation: (updater: EditorUpdater) => void;
+  handleCursorNavTo: (pos: CursorPosition, isShift: boolean) => void;
 }
+
+interface CursorGeometry {
+  lineEl: HTMLDivElement;
+  cursorRect: DOMRect;
+  lineRect: DOMRect;
+  cursorMidY: number;
+  lineHeight: number;
+}
+
+const CURSOR_BLINK_MS = 530;
 
 export function useCursorBehavior({
   lines,
   cursor,
-  document,
-  updateDocument,
   lineRefs,
-  hiddenLines,
+  focusModeHiddenLines,
+  applyNavigation,
+  handleCursorNavTo,
 }: UseCursorBehaviorProps) {
   const [cursorVisible, setCursorVisible] = useState(true);
   const [cursorAffinity, setCursorAffinity] = useState<"forward" | "backward">("forward");
   const pendingBackwardAffinityRef = useRef(false);
-  const cursorApproachDirectionRef = useRef<"right" | "down" | "other">("other");
+  const approachDirectionRef = useRef<ApproachDirection>("other");
   const prevCursorRef = useRef(cursor);
   const lastInputWasClickRef = useRef(false);
   const linesRef = useRef(lines);
   linesRef.current = lines;
-  const documentRef = useRef(document);
-  documentRef.current = document;
 
-  const isBlockSegment = useCallback(
-    (seg: ReturnType<typeof parseLineSegments>[number]) =>
-      seg.type === "jsx" || seg.type === "link",
-    []
-  );
-
-  const getInlineBlockAt = useCallback(
-    (line: number, col: number): { startCol: number; endCol: number } | null => {
-      const lineText = linesRef.current[line];
-      if (!lineText) return null;
-
-      const segments = parseLineSegments(lineText);
-      for (const seg of segments) {
-        if (isBlockSegment(seg) && col > seg.startCol && col < seg.endCol) {
-          return { startCol: seg.startCol, endCol: seg.endCol };
-        }
-      }
-      return null;
+  const getCursorGeometry = useCallback(
+    (line: number): CursorGeometry | null => {
+      const lineEl = lineRefs.current?.get(line);
+      const cursorEl = lineEl?.querySelector(".cursor");
+      if (!lineEl || !cursorEl) return null;
+      const cursorRect = cursorEl.getBoundingClientRect();
+      return {
+        lineEl,
+        cursorRect,
+        lineRect: lineEl.getBoundingClientRect(),
+        cursorMidY: (cursorRect.top + cursorRect.bottom) / 2,
+        lineHeight: getLineHeight(lineEl),
+      };
     },
-    []
+    [lineRefs]
   );
 
-  const getInlineBlockEndingBefore = useCallback(
-    (line: number, col: number): { startCol: number; endCol: number } | null => {
-      const lineText = linesRef.current[line];
-      if (!lineText) return null;
-
-      const segments = parseLineSegments(lineText);
-      for (const seg of segments) {
-        if (isBlockSegment(seg) && seg.endCol === col) {
-          return { startCol: seg.startCol, endCol: seg.endCol };
-        }
-      }
-      return null;
-    },
-    []
-  );
-
-  const getInlineBlockStartingAfter = useCallback(
-    (line: number, col: number): { startCol: number; endCol: number } | null => {
-      const lineText = linesRef.current[line];
-      if (!lineText) return null;
-
-      const segments = parseLineSegments(lineText);
-      for (const seg of segments) {
-        if (isBlockSegment(seg) && seg.startCol === col) {
-          return { startCol: seg.startCol, endCol: seg.endCol };
-        }
-      }
-      return null;
+  const rawColAtPoint = useCallback(
+    (lineEl: HTMLDivElement, line: number, x: number, y: number): number | null => {
+      const range = lineEl.ownerDocument.caretRangeFromPoint(x, y);
+      if (!range || !lineEl.contains(range.startContainer)) return null;
+      const displayCol = getDisplayOffset(getLineTextRoot(lineEl), range.startContainer, range.startOffset);
+      const lineText = linesRef.current[line] ?? "";
+      const prefixLen = getHiddenPrefixLength(lineText, true);
+      return displayColToRawCol(lineText.slice(prefixLen), displayCol, true) + prefixLen;
     },
     []
   );
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setCursorVisible((v) => !v);
-    }, 530);
+    const interval = setInterval(() => setCursorVisible((v) => !v), CURSOR_BLINK_MS);
     return () => clearInterval(interval);
   }, []);
 
@@ -104,182 +88,120 @@ export function useCursorBehavior({
       return;
     }
 
-    const dir = cursorApproachDirectionRef.current;
+    const dir = approachDirectionRef.current;
     if (dir === "right" || dir === "down") {
-      const lineEl = lineRefs.current.get(cursor.line);
-      if (lineEl) {
-        const cursorEl = lineEl.querySelector(".cursor");
-        if (cursorEl) {
-          const cursorRect = cursorEl.getBoundingClientRect();
-          const lineRect = lineEl.getBoundingClientRect();
-          const cursorMidY = (cursorRect.top + cursorRect.bottom) / 2;
-          if (cursorMidY - 27 >= lineRect.top) {
-            setCursorAffinity("backward");
-            return;
-          }
-        }
+      const geometry = getCursorGeometry(cursor.line);
+      if (geometry && geometry.cursorMidY - geometry.lineHeight >= geometry.lineRect.top) {
+        setCursorAffinity("backward");
+        return;
       }
     }
 
     setCursorAffinity("forward");
-  }, [cursor.line, cursor.col, lineRefs]);
+  }, [cursor.line, cursor.col, getCursorGeometry]);
 
   useEffect(() => {
-    const lineEl = lineRefs.current.get(cursor.line);
-    if (lineEl) {
-      lineEl.scrollIntoView({ block: "nearest" });
-    }
+    lineRefs.current?.get(cursor.line)?.scrollIntoView({ block: "nearest" });
   }, [cursor.line, lineRefs]);
 
-  const prevHiddenLinesRef = useRef<Set<number>>(new Set());
+  const prevFocusHiddenRef = useRef<Set<number>>(new Set());
   useEffect(() => {
-    const wasCollapsed = prevHiddenLinesRef.current.size > 0;
-    const isExpanded = hiddenLines.size === 0;
-    if (wasCollapsed && isExpanded) {
-      const lineEl = lineRefs.current.get(cursor.line);
-      if (lineEl) {
-        lineEl.scrollIntoView({ block: "center" });
-      }
+    const wasCollapsed = prevFocusHiddenRef.current.size > 0;
+    if (wasCollapsed && focusModeHiddenLines.size === 0) {
+      lineRefs.current?.get(cursor.line)?.scrollIntoView({ block: "center" });
     }
-    prevHiddenLinesRef.current = hiddenLines;
-  }, [hiddenLines, cursor.line, lineRefs]);
+    prevFocusHiddenRef.current = focusModeHiddenLines;
+  }, [focusModeHiddenLines, cursor.line, lineRefs]);
 
   useEffect(() => {
-    const block = getInlineBlockAt(cursor.line, cursor.col);
-    if (block) {
-      let newCol: number;
+    const { line, col } = cursor;
+    const prev = prevCursorRef.current;
+    prevCursorRef.current = { line, col };
 
-      if (lastInputWasClickRef.current) {
-        newCol = block.startCol;
-      } else {
-        const prev = prevCursorRef.current;
-        const movingRight =
-          cursor.line > prev.line ||
-          (cursor.line === prev.line && cursor.col > prev.col);
+    const lineText = linesRef.current[line] ?? "";
+    const block = getAtomicRanges(lineText).find((r) => col > r.startCol && col < r.endCol);
+    if (!block) return;
 
-        newCol = movingRight ? block.endCol : block.startCol;
-      }
+    const movingRight = line > prev.line || (line === prev.line && col > prev.col);
+    const newCol = !lastInputWasClickRef.current && movingRight ? block.endCol : block.startCol;
 
-      const doc = documentRef.current;
-      updateDocument({
-        ...doc,
-        editor: {
-          ...doc.editor,
-          cursor: { line: cursor.line, col: newCol },
-        },
-      });
-    }
-    prevCursorRef.current = cursor;
-  }, [cursor.line, cursor.col, getInlineBlockAt, updateDocument]);
+    applyNavigation((s) => ({ ...s, cursor: { line, col: newCol } }));
+  }, [cursor.line, cursor.col, applyNavigation]);
 
   const navigateWrappedLine = useCallback(
     (direction: "up" | "down"): CursorPosition | null => {
-      const lineEl = lineRefs.current.get(cursor.line);
-      if (!lineEl) return null;
+      const geometry = getCursorGeometry(cursor.line);
+      if (!geometry) return null;
+      const { lineEl, cursorRect, lineRect, cursorMidY, lineHeight } = geometry;
 
-      const cursorEl = lineEl.querySelector(".cursor");
-      if (!cursorEl) return null;
-
-      const cursorRect = cursorEl.getBoundingClientRect();
-      const lineRect = lineEl.getBoundingClientRect();
-      const lineHeight = 27;
-
-      const cursorMidY = (cursorRect.top + cursorRect.bottom) / 2;
-      const targetY =
-        direction === "up" ? cursorMidY - lineHeight : cursorMidY + lineHeight;
-
+      const targetY = direction === "up" ? cursorMidY - lineHeight : cursorMidY + lineHeight;
       if (targetY < lineRect.top || targetY > lineRect.bottom) return null;
 
-      const ownerDoc = lineEl.ownerDocument;
-      const range = ownerDoc.caretRangeFromPoint(cursorRect.left, targetY);
-      if (!range || !lineEl.contains(range.startContainer)) return null;
-
-      const lineTextEl = lineEl.querySelector(".line-text");
-      const walkRoot = lineTextEl || lineEl;
-      let displayCol = 0;
-      const walker = ownerDoc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT);
-      let node: Text | null;
-      while ((node = walker.nextNode() as Text | null)) {
-        if (node === range.startContainer) {
-          displayCol += range.startOffset;
-          break;
-        }
-        displayCol += node.textContent?.length ?? 0;
-      }
-
-      const lineText = linesRef.current[cursor.line] ?? "";
-      const bulletInfo = getBulletInfo(lineText);
-      const prefixLen = bulletInfo ? bulletInfo.prefixLength : 0;
-      const displayText = lineText.slice(prefixLen);
-      const rawCol = displayColToRawCol(displayText, displayCol, true) + prefixLen;
-
-      return { line: cursor.line, col: rawCol };
+      const col = rawColAtPoint(lineEl, cursor.line, cursorRect.left, targetY);
+      return col === null ? null : { line: cursor.line, col };
     },
-    [cursor, lineRefs, linesRef]
+    [cursor.line, getCursorGeometry, rawColAtPoint]
   );
 
   const navigateWrappedLineEdge = useCallback(
     (edge: "start" | "end"): CursorPosition | null => {
-      const lineEl = lineRefs.current.get(cursor.line);
-      if (!lineEl) return null;
-
-      const cursorEl = lineEl.querySelector(".cursor");
-      if (!cursorEl) return null;
-
-      const cursorRect = cursorEl.getBoundingClientRect();
-      const lineRect = lineEl.getBoundingClientRect();
-      const lineHeight = 27;
-
-      const cursorMidY = (cursorRect.top + cursorRect.bottom) / 2;
+      const geometry = getCursorGeometry(cursor.line);
+      if (!geometry) return null;
+      const { lineEl, lineRect, cursorMidY, lineHeight } = geometry;
 
       const isFirstVisualRow = cursorMidY - lineHeight < lineRect.top;
       const isLastVisualRow = cursorMidY + lineHeight > lineRect.bottom;
-
       if (edge === "start" && isFirstVisualRow) return null;
       if (edge === "end" && isLastVisualRow) return null;
 
-      const ownerDoc = lineEl.ownerDocument;
-      const lineTextEl = lineEl.querySelector(".line-text");
-      const textRect = (lineTextEl || lineEl).getBoundingClientRect();
-      const x = edge === "start" ? textRect.left : lineRect.right;
-
-      const range = ownerDoc.caretRangeFromPoint(x, cursorMidY);
-      if (!range || !lineEl.contains(range.startContainer)) return null;
-
-      const walkRoot = lineTextEl || lineEl;
-      let displayCol = 0;
-      const walker = ownerDoc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT);
-      let node: Text | null;
-      while ((node = walker.nextNode() as Text | null)) {
-        if (node === range.startContainer) {
-          displayCol += range.startOffset;
-          break;
-        }
-        displayCol += node.textContent?.length ?? 0;
-      }
-
-      const lineText = linesRef.current[cursor.line] ?? "";
-      const bulletInfo = getBulletInfo(lineText);
-      const prefixLen = bulletInfo ? bulletInfo.prefixLength : 0;
-      const displayText = lineText.slice(prefixLen);
-      let rawCol = displayColToRawCol(displayText, displayCol, true) + prefixLen;
+      const x = edge === "start" ? getLineTextRoot(lineEl).getBoundingClientRect().left : lineRect.right;
+      let col = rawColAtPoint(lineEl, cursor.line, x, cursorMidY);
+      if (col === null) return null;
 
       if (edge === "end") {
-        if (rawCol > 0 && lineText[rawCol - 1] === " ") {
-          rawCol -= 1;
+        const lineText = linesRef.current[cursor.line] ?? "";
+        if (col > 0 && lineText[col - 1] === " ") {
+          col -= 1;
         } else {
           pendingBackwardAffinityRef.current = true;
         }
       }
 
-      return { line: cursor.line, col: rawCol };
+      return { line: cursor.line, col };
     },
-    [cursor, lineRefs, linesRef]
+    [cursor.line, getCursorGeometry, rawColAtPoint]
   );
 
-  const setCursorApproachDirection = useCallback((dir: "right" | "down" | "other") => {
-    cursorApproachDirectionRef.current = dir;
-  }, []);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent): boolean => {
+      const plain = !e.metaKey && !e.altKey && !e.ctrlKey;
+
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.metaKey && !e.altKey) {
+        const direction = e.key === "ArrowUp" ? "up" : "down";
+        const newPos = navigateWrappedLine(direction);
+        if (newPos) {
+          e.preventDefault();
+          approachDirectionRef.current = direction === "down" ? "down" : "other";
+          handleCursorNavTo(newPos, e.shiftKey);
+          return true;
+        }
+      }
+
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && e.metaKey && !e.altKey && !e.ctrlKey) {
+        const newPos = navigateWrappedLineEdge(e.key === "ArrowLeft" ? "start" : "end");
+        if (newPos) {
+          e.preventDefault();
+          handleCursorNavTo(newPos, e.shiftKey);
+          return true;
+        }
+      }
+
+      approachDirectionRef.current =
+        plain && e.key === "ArrowRight" ? "right" : plain && e.key === "ArrowDown" ? "down" : "other";
+      return false;
+    },
+    [navigateWrappedLine, navigateWrappedLineEdge, handleCursorNavTo]
+  );
 
   const markClickInput = useCallback(() => {
     lastInputWasClickRef.current = true;
@@ -292,11 +214,7 @@ export function useCursorBehavior({
   return {
     cursorVisible,
     cursorAffinity,
-    setCursorApproachDirection,
-    getInlineBlockEndingBefore,
-    getInlineBlockStartingAfter,
-    navigateWrappedLine,
-    navigateWrappedLineEdge,
+    handleKeyDown,
     markClickInput,
     markKeyInput,
   };

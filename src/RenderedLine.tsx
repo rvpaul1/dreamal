@@ -1,9 +1,17 @@
 import { memo } from "react";
-import { getSelectionBounds, posBefore, type CursorPosition } from "./useEditorState";
+import type { ReactNode } from "react";
+import { getSelectionBounds, posBefore, type CursorPosition } from "./editorActions";
 import { BrowserLink } from "./components/BrowserLink";
-import { parseLineSegments, splitTextWithFormats, type LineSegment, type InlineJSXBlock, type MarkdownLinkSegment, type InlineFormatSegment } from "./jsxBlocks";
+import {
+  parseLineSegments,
+  splitTextWithFormats,
+  type LineSegment,
+  type InlineJSXBlock,
+  type MarkdownLinkSegment,
+  type InlineFormatSegment,
+  type ParsedComponent,
+} from "./jsxBlocks";
 import { RenderComponent } from "./componentRegistry";
-import type { ParsedComponent } from "./jsxBlocks";
 import type { BulletInfo } from "./useMarkdown";
 
 interface SelectionInfo {
@@ -48,6 +56,35 @@ function Cursor({ visible }: { visible: boolean }) {
   return <span className={`cursor ${visible ? "visible" : ""}`} />;
 }
 
+function renderSelectedText(
+  text: string,
+  startCol: number,
+  selectionInfo: SelectionInfo,
+  cursorVisible: boolean
+): ReactNode | null {
+  const endCol = startCol + text.length;
+  const { selStart, selEnd, cursorAtStart, cursorAtEnd } = selectionInfo;
+
+  const segSelStart = Math.max(selStart - startCol, 0);
+  const segSelEnd = Math.min(selEnd - startCol, text.length);
+  if (segSelEnd <= segSelStart || selStart >= endCol || selEnd <= startCol) {
+    return null;
+  }
+
+  const showCursorAtStart = cursorAtStart && selStart >= startCol && selStart <= endCol;
+  const showCursorAtEnd = cursorAtEnd && selEnd >= startCol && selEnd <= endCol;
+
+  return (
+    <>
+      <span>{text.slice(0, segSelStart)}</span>
+      {showCursorAtStart && <Cursor visible={cursorVisible} />}
+      <span className="selection">{text.slice(segSelStart, segSelEnd)}</span>
+      {showCursorAtEnd && <Cursor visible={cursorVisible} />}
+      <span>{text.slice(segSelEnd)}</span>
+    </>
+  );
+}
+
 interface RenderedLineProps {
   lineText: string;
   lineIndex: number;
@@ -61,7 +98,6 @@ interface RenderedLineProps {
   onBlockSelect?: (startCol: number, endCol: number) => void;
   selectedBlockRange?: { startCol: number; endCol: number } | null;
   onBlockStateChange?: (startCol: number, endCol: number, newComponent: ParsedComponent) => void;
-  onBlockDelete?: (startCol: number, endCol: number) => void;
 }
 
 function areRenderedLinePropsEqual(prev: RenderedLineProps, next: RenderedLineProps): boolean {
@@ -105,7 +141,6 @@ function RenderedLineInner({
   onBlockSelect,
   selectedBlockRange,
   onBlockStateChange,
-  onBlockDelete,
 }: RenderedLineProps) {
   const isCursorLine = lineIndex === cursor.line;
   const cursorInHeadingPrefix = isCursorLine && headingInfo && cursor.col < headingInfo.prefixLength;
@@ -159,10 +194,6 @@ function RenderedLineInner({
         onBlockStateChange(startCol + prefixLen, endCol + prefixLen, newComponent)
     : undefined;
 
-  const handleAdjustedBlockDelete = onBlockDelete
-    ? (startCol: number, endCol: number) => onBlockDelete(startCol + prefixLen, endCol + prefixLen)
-    : undefined;
-
   return (
     <>
       {hideBulletPrefix && (
@@ -183,9 +214,13 @@ function RenderedLineInner({
             onBlockSelect={handleAdjustedBlockSelect}
             selectedBlockRange={adjustedSelectedBlockRange}
             onBlockStateChange={handleAdjustedBlockStateChange}
-            onBlockDelete={handleAdjustedBlockDelete}
           />
         ))}
+        {selectionInfo?.showLineEndSelection && (
+          <span className="selection">
+            <span className="selection-line-end" />
+          </span>
+        )}
         {displayText.length === 0 && <span>{"\u200B"}</span>}
       </span>
     </>
@@ -204,7 +239,6 @@ interface SegmentRendererProps {
   onBlockSelect?: (startCol: number, endCol: number) => void;
   selectedBlockRange?: { startCol: number; endCol: number } | null;
   onBlockStateChange?: (startCol: number, endCol: number, newComponent: ParsedComponent) => void;
-  onBlockDelete?: (startCol: number, endCol: number) => void;
 }
 
 function SegmentRenderer({
@@ -217,7 +251,6 @@ function SegmentRenderer({
   onBlockSelect,
   selectedBlockRange,
   onBlockStateChange,
-  onBlockDelete,
 }: SegmentRendererProps) {
   if (segment.type === "jsx") {
     return (
@@ -231,7 +264,6 @@ function SegmentRenderer({
         onBlockSelect={onBlockSelect}
         selectedBlockRange={selectedBlockRange}
         onBlockStateChange={onBlockStateChange}
-        onBlockDelete={onBlockDelete}
       />
     );
   }
@@ -336,37 +368,15 @@ function TextSegmentRenderer({
     return <span>{content}</span>;
   }
 
-  const { selStart, selEnd, cursorAtStart, cursorAtEnd, showLineEndSelection } = selectionInfo;
-
-  const segSelStart = Math.max(selStart - startCol, 0);
-  const segSelEnd = Math.min(selEnd - startCol, content.length);
-  const hasSelectionInSegment = segSelEnd > segSelStart && selStart < endCol && selEnd > startCol;
-
-  if (!hasSelectionInSegment) {
-    return <span>{content}</span>;
-  }
-
-  const beforeSel = content.slice(0, segSelStart);
-  const selected = content.slice(segSelStart, segSelEnd);
-  const afterSel = content.slice(segSelEnd);
-
-  const showCursorAtStart = cursorAtStart && selStart >= startCol && selStart <= endCol;
-  const showCursorAtEnd = cursorAtEnd && selEnd >= startCol && selEnd <= endCol;
-  const isLastSegmentInLine = showLineEndSelection && segSelEnd === content.length;
-
-  return (
-    <>
-      <span>{beforeSel}</span>
-      {showCursorAtStart && <Cursor visible={cursorVisible} />}
-      <span className="selection">
-        {selected}
-        {isLastSegmentInLine && <span className="selection-line-end" />}
-      </span>
-      {showCursorAtEnd && <Cursor visible={cursorVisible} />}
-      <span>{afterSel}</span>
-    </>
-  );
+  return renderSelectedText(content, startCol, selectionInfo, cursorVisible) ?? <span>{content}</span>;
 }
+
+const FORMAT_MARKERS: Record<InlineFormatSegment["format"], string> = {
+  bold: "**",
+  italic: "*",
+  underline: "__",
+  strikethrough: "~~",
+};
 
 const FORMAT_CLASS_MAP: Record<InlineFormatSegment["format"], string> = {
   bold: "md-bold",
@@ -448,9 +458,7 @@ function InlineFormatRenderer({
     return styledContent;
   }
 
-  const markerText = format.content.length > 0
-    ? (format.format === "bold" ? "**" : format.format === "italic" ? "*" : format.format === "underline" ? "__" : "~~")
-    : "";
+  const markerText = format.content.length > 0 ? FORMAT_MARKERS[format.format] : "";
 
   const renderMarker = (text: string, markerStart: number, markerEnd: number) => {
     const cursorInMarker = cursorCol >= markerStart && cursorCol <= markerEnd;
@@ -469,32 +477,9 @@ function InlineFormatRenderer({
       return <span className="md-format-marker">{text}</span>;
     }
 
-    const { selStart, selEnd, cursorAtStart, cursorAtEnd, showLineEndSelection } = selectionInfo;
-    const segSelStart = Math.max(selStart - markerStart, 0);
-    const segSelEnd = Math.min(selEnd - markerStart, text.length);
-    const hasSelInMarker = segSelEnd > segSelStart && selStart < markerEnd && selEnd > markerStart;
-
-    if (!hasSelInMarker) {
-      return <span className="md-format-marker">{text}</span>;
-    }
-
-    const beforeSel = text.slice(0, segSelStart);
-    const selected = text.slice(segSelStart, segSelEnd);
-    const afterSel = text.slice(segSelEnd);
-    const showCursorAtStart = cursorAtStart && selStart >= markerStart && selStart <= markerEnd;
-    const showCursorAtEnd = cursorAtEnd && selEnd >= markerStart && selEnd <= markerEnd;
-    const isLastPart = showLineEndSelection && markerEnd === endCol && segSelEnd === text.length;
-
     return (
       <span className="md-format-marker">
-        <span>{beforeSel}</span>
-        {showCursorAtStart && <Cursor visible={cursorVisible} />}
-        <span className="selection">
-          {selected}
-          {isLastPart && <span className="selection-line-end" />}
-        </span>
-        {showCursorAtEnd && <Cursor visible={cursorVisible} />}
-        <span>{afterSel}</span>
+        {renderSelectedText(text, markerStart, selectionInfo, cursorVisible) ?? text}
       </span>
     );
   };
@@ -549,7 +534,6 @@ interface InlineJSXBlockRendererProps {
   onBlockSelect?: (startCol: number, endCol: number) => void;
   selectedBlockRange?: { startCol: number; endCol: number } | null;
   onBlockStateChange?: (startCol: number, endCol: number, newComponent: ParsedComponent) => void;
-  onBlockDelete?: (startCol: number, endCol: number) => void;
 }
 
 function InlineJSXBlockRenderer({
@@ -562,7 +546,6 @@ function InlineJSXBlockRenderer({
   onBlockSelect,
   selectedBlockRange,
   onBlockStateChange,
-  onBlockDelete,
 }: InlineJSXBlockRendererProps) {
   const isSelected =
     selectedBlockRange?.startCol === startCol && selectedBlockRange?.endCol === endCol;
@@ -580,14 +563,6 @@ function InlineJSXBlockRenderer({
         props: newProps,
       };
       onBlockStateChange?.(startCol, endCol, newComponent);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (isSelected && (e.key === "Backspace" || e.key === "Delete")) {
-      e.preventDefault();
-      e.stopPropagation();
-      onBlockDelete?.(startCol, endCol);
     }
   };
 
@@ -610,7 +585,6 @@ function InlineJSXBlockRenderer({
       <span
         className={`jsx-block ${isSelected ? "jsx-block-selected" : ""}`}
         onClick={handleClick}
-        onKeyDown={handleKeyDown}
         tabIndex={isSelected ? 0 : -1}
       >
         <RenderComponent

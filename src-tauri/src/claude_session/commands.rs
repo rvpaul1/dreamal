@@ -23,26 +23,17 @@ pub async fn spawn_claude_session(
     let session_id = uuid::Uuid::new_v4().to_string();
     let base_branch = base_branch.unwrap_or_else(|| "main".to_string());
 
-    let work_dir = crate::git_ops::get_session_dir(&session_id)
-        .map_err(|e| e.to_string())?;
-
     state
         .session_manager
-        .create_session(
-            session_id.clone(),
-            git_directory.clone(),
-            instructions.clone(),
-            work_dir,
-            String::new(),
-        )
+        .create_session(session_id.clone(), git_directory.clone(), instructions.clone())
         .map_err(|e| e.to_string())?;
 
     let session_manager = state.session_manager.clone();
-    let session_id_clone = session_id.clone();
+    let thread_session_id = session_id.clone();
 
     std::thread::spawn(move || {
         let config = SessionConfig {
-            session_id: session_id_clone.clone(),
+            session_id: thread_session_id.clone(),
             git_directory,
             user_instructions: instructions,
             additional_instructions,
@@ -50,21 +41,27 @@ pub async fn spawn_claude_session(
             base_branch,
         };
 
-        match run_full_session(config) {
-            Ok(result) => {
-                let _ = session_manager.set_completed(&session_id_clone, result.pr_url);
+        let on_claude_started = |pid| {
+            let _ = session_manager.set_working(&thread_session_id, pid);
+            let cancelled = session_manager
+                .get_process_id(&thread_session_id)
+                .map(|stored| stored.is_none())
+                .unwrap_or(true);
+            if cancelled {
+                let _ = kill_process(pid);
+            }
+        };
+
+        match run_full_session(config, on_claude_started) {
+            Ok(pr_url) => {
+                let _ = session_manager.set_completed(&thread_session_id, pr_url);
             }
             Err(e) => {
-                let _ = session_manager.set_error(&session_id_clone, e.to_string());
-                let _ = cleanup_session(&session_id_clone);
+                let _ = session_manager.set_error(&thread_session_id, e.to_string());
+                let _ = cleanup_session(&thread_session_id);
             }
         }
     });
-
-    state
-        .session_manager
-        .set_working(&session_id, 0)
-        .map_err(|e| e.to_string())?;
 
     Ok(session_id)
 }
@@ -87,16 +84,16 @@ pub fn cancel_session(state: State<'_, AppState>, session_id: String) -> Result<
         .get_process_id(&session_id)
         .map_err(|e| e.to_string())?;
 
+    state
+        .session_manager
+        .set_error(&session_id, "Session cancelled by user".to_string())
+        .map_err(|e| e.to_string())?;
+
     if let Some(pid) = process_id {
         kill_process(pid).map_err(|e| e.to_string())?;
     }
 
     cleanup_session(&session_id).map_err(|e| e.to_string())?;
-
-    state
-        .session_manager
-        .set_error(&session_id, "Session cancelled by user".to_string())
-        .map_err(|e| e.to_string())?;
 
     Ok(())
 }

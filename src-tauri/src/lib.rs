@@ -14,7 +14,7 @@ use claude_session::SessionManager;
 
 fn get_default_journal_dir() -> Result<PathBuf, String> {
     let home = dirs::document_dir()
-        .or_else(|| dirs::home_dir())
+        .or_else(dirs::home_dir)
         .ok_or("Could not determine home directory")?;
     Ok(home.join("Journal"))
 }
@@ -32,14 +32,6 @@ fn get_home_dir() -> Result<String, String> {
     dirs::home_dir()
         .and_then(|p| p.to_str().map(|s| s.to_string()))
         .ok_or("Could not determine home directory".to_string())
-}
-
-#[tauri::command]
-fn get_journal_path() -> Result<String, String> {
-    let path = get_effective_journal_dir()?;
-    path.to_str()
-        .map(|s| s.to_string())
-        .ok_or("Invalid path encoding".to_string())
 }
 
 #[tauri::command]
@@ -222,7 +214,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_home_dir,
-            get_journal_path,
             write_entry,
             ensure_journal_dir,
             list_entries,

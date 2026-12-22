@@ -18,10 +18,6 @@ export function getComponent(name: string): ComponentConfig | undefined {
   return registry.get(name);
 }
 
-export function hasComponent(name: string): boolean {
-  return registry.has(name);
-}
-
 interface RenderComponentProps {
   parsed: ParsedComponent;
   onStateChange?: (newProps: Record<string, unknown>) => void;
@@ -68,13 +64,3 @@ export function RenderComponent({
 
   return <Component {...props} />;
 }
-
-export function Placeholder({ text }: { text?: string }): React.ReactElement {
-  return (
-    <span className="jsx-placeholder">
-      {text || "Component"}
-    </span>
-  );
-}
-
-registerComponent("Placeholder", Placeholder as React.ComponentType<Record<string, unknown>>);

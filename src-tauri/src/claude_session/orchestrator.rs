@@ -12,36 +12,28 @@ use super::process::{compose_instructions, run_claude_and_wait, ProcessError};
 
 #[derive(Debug)]
 pub enum OrchestratorError {
-    GitError(String),
-    ProcessError(ProcessError),
-    IoError(std::io::Error),
+    Git(String),
+    Process(ProcessError),
 }
 
 impl std::fmt::Display for OrchestratorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            OrchestratorError::GitError(msg) => write!(f, "Git error: {}", msg),
-            OrchestratorError::ProcessError(e) => write!(f, "Process error: {}", e),
-            OrchestratorError::IoError(e) => write!(f, "IO error: {}", e),
+            OrchestratorError::Git(msg) => write!(f, "Git error: {}", msg),
+            OrchestratorError::Process(e) => write!(f, "Process error: {}", e),
         }
     }
 }
 
 impl From<crate::git_ops::GitOpsError> for OrchestratorError {
     fn from(e: crate::git_ops::GitOpsError) -> Self {
-        OrchestratorError::GitError(e.to_string())
+        OrchestratorError::Git(e.to_string())
     }
 }
 
 impl From<ProcessError> for OrchestratorError {
     fn from(e: ProcessError) -> Self {
-        OrchestratorError::ProcessError(e)
-    }
-}
-
-impl From<std::io::Error> for OrchestratorError {
-    fn from(e: std::io::Error) -> Self {
-        OrchestratorError::IoError(e)
+        OrchestratorError::Process(e)
     }
 }
 
@@ -54,12 +46,10 @@ pub struct SessionConfig {
     pub base_branch: String,
 }
 
-pub struct SessionResult {
-    pub pr_url: String,
-    pub branch_name: String,
-}
-
-pub fn run_full_session(config: SessionConfig) -> Result<SessionResult, OrchestratorError> {
+pub fn run_full_session(
+    config: SessionConfig,
+    on_claude_started: impl FnOnce(u32),
+) -> Result<String, OrchestratorError> {
     let source_path = Path::new(&config.git_directory);
 
     let work_dir = clone_to_temp(source_path, &config.session_id)?;
@@ -73,7 +63,7 @@ pub fn run_full_session(config: SessionConfig) -> Result<SessionResult, Orchestr
         config.instructions_file_content.as_deref(),
     );
 
-    run_claude_and_wait(&work_dir, &instructions)?;
+    run_claude_and_wait(&work_dir, &instructions, on_claude_started)?;
 
     let commit_message = format!("feat: {}", config.user_instructions);
     commit_and_push(&work_dir, &commit_message)?;
@@ -88,42 +78,5 @@ pub fn run_full_session(config: SessionConfig) -> Result<SessionResult, Orchestr
 
     cleanup_session_dir(&work_dir)?;
 
-    Ok(SessionResult { pr_url, branch_name })
-}
-
-pub fn cleanup_failed_session(session_id: &str) -> Result<(), OrchestratorError> {
-    use crate::git_ops::cleanup::cleanup_session;
-    cleanup_session(session_id)?;
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_session_config_creation() {
-        let config = SessionConfig {
-            session_id: "test-123".to_string(),
-            git_directory: "/path/to/repo".to_string(),
-            user_instructions: "Add dark mode".to_string(),
-            additional_instructions: Some("Use CSS variables".to_string()),
-            instructions_file_content: None,
-            base_branch: "main".to_string(),
-        };
-
-        assert_eq!(config.session_id, "test-123");
-        assert_eq!(config.user_instructions, "Add dark mode");
-    }
-
-    #[test]
-    fn test_session_result_creation() {
-        let result = SessionResult {
-            pr_url: "https://github.com/owner/repo/pull/1".to_string(),
-            branch_name: "claude/add-dark-mode-123".to_string(),
-        };
-
-        assert!(result.pr_url.contains("github.com"));
-        assert!(result.branch_name.starts_with("claude/"));
-    }
+    Ok(pr_url)
 }

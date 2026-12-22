@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -8,6 +7,12 @@ pub enum SessionStatus {
     Working,
     Completed,
     Error,
+}
+
+impl SessionStatus {
+    pub fn is_finished(self) -> bool {
+        matches!(self, SessionStatus::Completed | SessionStatus::Error)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,23 +29,15 @@ pub struct SessionInfo {
 #[derive(Debug)]
 pub struct Session {
     pub info: SessionInfo,
-    pub work_dir: PathBuf,
-    pub branch_name: String,
     pub process_id: Option<u32>,
 }
 
 impl Session {
-    pub fn new(
-        id: String,
-        git_directory: String,
-        instructions: String,
-        work_dir: PathBuf,
-        branch_name: String,
-    ) -> Self {
+    pub fn new(id: String, git_directory: String, instructions: String) -> Self {
         let created_at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
 
         Self {
             info: SessionInfo {
@@ -52,28 +49,31 @@ impl Session {
                 instructions,
                 created_at,
             },
-            work_dir,
-            branch_name,
             process_id: None,
         }
     }
 
-    pub fn set_status(&mut self, status: SessionStatus) {
-        self.info.status = status;
-    }
-
     pub fn set_working(&mut self, process_id: u32) {
+        if self.info.status.is_finished() {
+            return;
+        }
         self.info.status = SessionStatus::Working;
         self.process_id = Some(process_id);
     }
 
     pub fn set_completed(&mut self, pr_url: String) {
+        if self.info.status.is_finished() {
+            return;
+        }
         self.info.status = SessionStatus::Completed;
         self.info.pr_url = Some(pr_url);
         self.process_id = None;
     }
 
     pub fn set_error(&mut self, message: String) {
+        if self.info.status.is_finished() {
+            return;
+        }
         self.info.status = SessionStatus::Error;
         self.info.error_message = Some(message);
         self.process_id = None;
@@ -84,32 +84,28 @@ impl Session {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_session_new() {
-        let session = Session::new(
+    fn session() -> Session {
+        Session::new(
             "test-id".to_string(),
             "/path/to/repo".to_string(),
             "Add feature X".to_string(),
-            PathBuf::from("/tmp/session-test"),
-            "claude/feature-123".to_string(),
-        );
+        )
+    }
+
+    #[test]
+    fn test_session_new() {
+        let session = session();
 
         assert_eq!(session.info.id, "test-id");
         assert_eq!(session.info.status, SessionStatus::Initializing);
         assert!(session.info.pr_url.is_none());
         assert!(session.info.error_message.is_none());
+        assert!(session.process_id.is_none());
     }
 
     #[test]
     fn test_session_set_working() {
-        let mut session = Session::new(
-            "test-id".to_string(),
-            "/path/to/repo".to_string(),
-            "Add feature X".to_string(),
-            PathBuf::from("/tmp/session-test"),
-            "claude/feature-123".to_string(),
-        );
-
+        let mut session = session();
         session.set_working(12345);
 
         assert_eq!(session.info.status, SessionStatus::Working);
@@ -118,14 +114,7 @@ mod tests {
 
     #[test]
     fn test_session_set_completed() {
-        let mut session = Session::new(
-            "test-id".to_string(),
-            "/path/to/repo".to_string(),
-            "Add feature X".to_string(),
-            PathBuf::from("/tmp/session-test"),
-            "claude/feature-123".to_string(),
-        );
-
+        let mut session = session();
         session.set_completed("https://github.com/owner/repo/pull/123".to_string());
 
         assert_eq!(session.info.status, SessionStatus::Completed);
@@ -137,14 +126,7 @@ mod tests {
 
     #[test]
     fn test_session_set_error() {
-        let mut session = Session::new(
-            "test-id".to_string(),
-            "/path/to/repo".to_string(),
-            "Add feature X".to_string(),
-            PathBuf::from("/tmp/session-test"),
-            "claude/feature-123".to_string(),
-        );
-
+        let mut session = session();
         session.set_error("Something went wrong".to_string());
 
         assert_eq!(session.info.status, SessionStatus::Error);
@@ -152,5 +134,30 @@ mod tests {
             session.info.error_message,
             Some("Something went wrong".to_string())
         );
+    }
+
+    #[test]
+    fn test_finished_session_cannot_return_to_working() {
+        let mut session = session();
+        session.set_error("failed fast".to_string());
+        session.set_working(42);
+
+        assert_eq!(session.info.status, SessionStatus::Error);
+        assert!(session.process_id.is_none());
+    }
+
+    #[test]
+    fn test_first_terminal_status_wins() {
+        let mut session = session();
+        session.set_error("Session cancelled by user".to_string());
+        session.set_error("process killed".to_string());
+        session.set_completed("https://example.com/pr/1".to_string());
+
+        assert_eq!(session.info.status, SessionStatus::Error);
+        assert_eq!(
+            session.info.error_message,
+            Some("Session cancelled by user".to_string())
+        );
+        assert!(session.info.pr_url.is_none());
     }
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
-import { serializeComponent, type ParsedComponent } from "./jsxBlocks";
-import type { CursorPosition, Document } from "./useEditorState";
+import { getAtomicRanges, serializeJSXBlock, type ParsedComponent } from "./jsxBlocks";
+import { replaceRange } from "./editorActions";
+import type { CursorPosition, EditorUpdater } from "./useEditorState";
 
 export interface SelectedBlockRange {
   line: number;
@@ -11,15 +12,15 @@ export interface SelectedBlockRange {
 interface UseBlockManipulationProps {
   lines: string[];
   cursor: CursorPosition;
-  document: Document;
-  updateDocument: (docOrUpdater: Document | ((prev: Document) => Document)) => void;
+  hasSelection: boolean;
+  applyEdit: (updater: EditorUpdater) => void;
 }
 
 export function useBlockManipulation({
   lines,
   cursor,
-  document,
-  updateDocument,
+  hasSelection,
+  applyEdit,
 }: UseBlockManipulationProps) {
   const [selectedBlockRange, setSelectedBlockRange] = useState<SelectedBlockRange | null>(null);
 
@@ -33,58 +34,57 @@ export function useBlockManipulation({
 
   const handleBlockStateChange = useCallback(
     (lineIndex: number, startCol: number, endCol: number, newComponent: ParsedComponent) => {
-      const newBlockStr = `{{{JSX:${serializeComponent(newComponent)}}}}`;
-
-      updateDocument((currentDoc) => {
-        const lineText = currentDoc.editor.lines[lineIndex];
-        const newLineText =
-          lineText.slice(0, startCol) + newBlockStr + lineText.slice(endCol);
-
-        const newLines = [...currentDoc.editor.lines];
-        newLines[lineIndex] = newLineText;
-
-        return {
-          ...currentDoc,
-          editor: {
-            ...currentDoc.editor,
-            lines: newLines,
-          },
-        };
+      applyEdit((s) => {
+        const edited = replaceRange(s, lineIndex, startCol, endCol, serializeJSXBlock(newComponent));
+        return { ...edited, cursor: s.cursor, selectionAnchor: s.selectionAnchor };
       });
     },
-    [updateDocument]
+    [applyEdit]
   );
 
   const handleBlockDelete = useCallback(
     (lineIndex: number, startCol: number, endCol: number) => {
-      const lineText = lines[lineIndex];
-      const newLineText = lineText.slice(0, startCol) + lineText.slice(endCol);
-
-      const newLines = [...lines];
-      newLines[lineIndex] = newLineText;
-
       setSelectedBlockRange(null);
-      updateDocument({
-        ...document,
-        editor: {
-          ...document.editor,
-          lines: newLines,
-          cursor: { line: lineIndex, col: startCol },
-        },
-      });
+      applyEdit((s) => replaceRange(s, lineIndex, startCol, endCol, ""));
     },
-    [document, lines, updateDocument]
+    [applyEdit]
   );
 
-  const clearBlockSelection = useCallback(() => {
-    setSelectedBlockRange(null);
-  }, []);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent): boolean => {
+      if (selectedBlockRange) {
+        if (e.key === "Backspace" || e.key === "Delete") {
+          e.preventDefault();
+          handleBlockDelete(selectedBlockRange.line, selectedBlockRange.startCol, selectedBlockRange.endCol);
+          return true;
+        }
+        if (e.key === "Escape" || e.key.startsWith("Arrow")) {
+          setSelectedBlockRange(null);
+        }
+      }
+
+      if (hasSelection || (e.key !== "Backspace" && e.key !== "Delete")) {
+        return false;
+      }
+
+      const ranges = getAtomicRanges(lines[cursor.line] ?? "");
+      const adjacent =
+        e.key === "Backspace"
+          ? ranges.find((r) => r.endCol === cursor.col)
+          : ranges.find((r) => r.startCol === cursor.col);
+      if (!adjacent) return false;
+
+      e.preventDefault();
+      handleBlockDelete(cursor.line, adjacent.startCol, adjacent.endCol);
+      return true;
+    },
+    [selectedBlockRange, hasSelection, lines, cursor, handleBlockDelete]
+  );
 
   return {
     selectedBlockRange,
     handleBlockSelect,
     handleBlockStateChange,
-    handleBlockDelete,
-    clearBlockSelection,
+    handleKeyDown,
   };
 }

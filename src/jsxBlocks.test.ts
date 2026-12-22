@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseLineSegments,
+  getAtomicRanges,
   parseJSX,
   serializeComponent,
   type ParsedComponent,
@@ -262,139 +263,20 @@ describe("parseLineSegments", () => {
   });
 });
 
-describe("cursor position helpers", () => {
-  it("identifies cursor position relative to JSX blocks", () => {
-    const line = "text {{{JSX:<Timer />}}} more";
-    const segments = parseLineSegments(line);
-
-    const jsxSegment = segments.find((s) => s.type === "jsx")!;
-    expect(jsxSegment.startCol).toBe(5);
-    expect(jsxSegment.endCol).toBe(24);
-
-    expect(4 < jsxSegment.startCol).toBe(true);
-    expect(5 >= jsxSegment.startCol && 5 < jsxSegment.endCol).toBe(true);
-    expect(24 >= jsxSegment.endCol).toBe(true);
+describe("getAtomicRanges", () => {
+  it("returns JSX block ranges", () => {
+    expect(getAtomicRanges("ab{{{JSX:<Timer />}}}cd")).toEqual([{ startCol: 2, endCol: 21 }]);
   });
 
-  it("cursor at block start is outside block", () => {
-    const line = "{{{JSX:<Timer />}}}";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments[0];
-
-    expect(jsxSegment.startCol).toBe(0);
-    const cursorCol = 0;
-    const isInside = cursorCol > jsxSegment.startCol && cursorCol < jsxSegment.endCol;
-    expect(isInside).toBe(false);
+  it("returns finished markdown link ranges", () => {
+    expect(getAtomicRanges("see [x](y) now")).toEqual([{ startCol: 4, endCol: 10 }]);
   });
 
-  it("cursor at block end is outside block", () => {
-    const line = "{{{JSX:<Timer />}}}";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments[0];
-
-    expect(jsxSegment.endCol).toBe(19);
-    const cursorCol = 19;
-    const isInside = cursorCol > jsxSegment.startCol && cursorCol < jsxSegment.endCol;
-    expect(isInside).toBe(false);
+  it("ignores plain and formatted text", () => {
+    expect(getAtomicRanges("plain **bold** text")).toEqual([]);
   });
 
-  it("cursor inside block is detected", () => {
-    const line = "{{{JSX:<Timer />}}}";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments[0];
-
-    const cursorCol = 10;
-    const isInside = cursorCol > jsxSegment.startCol && cursorCol < jsxSegment.endCol;
-    expect(isInside).toBe(true);
-  });
-});
-
-describe("block movement scenarios", () => {
-  it("moving right into block should skip to end", () => {
-    const line = "ab{{{JSX:<Timer />}}}cd";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments.find((s) => s.type === "jsx")!;
-
-    const cursorBefore = 2;
-    expect(cursorBefore).toBe(jsxSegment.startCol);
-
-    const cursorAfterMove = 3;
-    const isInsideBlock =
-      cursorAfterMove > jsxSegment.startCol && cursorAfterMove < jsxSegment.endCol;
-    expect(isInsideBlock).toBe(true);
-
-    const adjustedCursor = jsxSegment.endCol;
-    expect(adjustedCursor).toBe(21);
-  });
-
-  it("moving left into block should skip to start", () => {
-    const line = "ab{{{JSX:<Timer />}}}cd";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments.find((s) => s.type === "jsx")!;
-
-    const cursorBefore = 21;
-    expect(cursorBefore).toBe(jsxSegment.endCol);
-
-    const cursorAfterMove = 20;
-    const isInsideBlock =
-      cursorAfterMove > jsxSegment.startCol && cursorAfterMove < jsxSegment.endCol;
-    expect(isInsideBlock).toBe(true);
-
-    const adjustedCursor = jsxSegment.startCol;
-    expect(adjustedCursor).toBe(2);
-  });
-
-  it("backspace at block end should identify block to delete", () => {
-    const line = "ab{{{JSX:<Timer />}}}cd";
-    const segments = parseLineSegments(line);
-
-    const cursorCol = 21;
-
-    const blockEndingBefore = segments.find(
-      (s) => s.type === "jsx" && s.endCol === cursorCol
-    );
-    expect(blockEndingBefore).toBeDefined();
-    expect(blockEndingBefore?.startCol).toBe(2);
-    expect(blockEndingBefore?.endCol).toBe(21);
-  });
-
-  it("delete at block start should identify block to delete", () => {
-    const line = "ab{{{JSX:<Timer />}}}cd";
-    const segments = parseLineSegments(line);
-
-    const cursorCol = 2;
-
-    const blockStartingAfter = segments.find(
-      (s) => s.type === "jsx" && s.startCol === cursorCol
-    );
-    expect(blockStartingAfter).toBeDefined();
-    expect(blockStartingAfter?.startCol).toBe(2);
-    expect(blockStartingAfter?.endCol).toBe(21);
-  });
-
-  it("simulates deleting a block and verifying new line content", () => {
-    const line = "ab{{{JSX:<Timer />}}}cd";
-    const segments = parseLineSegments(line);
-    const jsxSegment = segments.find((s) => s.type === "jsx")!;
-
-    const newLine =
-      line.slice(0, jsxSegment.startCol) + line.slice(jsxSegment.endCol);
-    expect(newLine).toBe("abcd");
-  });
-
-  it("simulates inserting block into line", () => {
-    const line = "hello world";
-    const insertCol = 6;
-    const blockStr = "{{{JSX:<Timer />}}}";
-
-    const newLine =
-      line.slice(0, insertCol) + blockStr + line.slice(insertCol);
-    expect(newLine).toBe("hello {{{JSX:<Timer />}}}world");
-
-    const segments = parseLineSegments(newLine);
-    expect(segments).toHaveLength(3);
-    expect(segments[0].type).toBe("text");
-    expect(segments[1].type).toBe("jsx");
-    expect(segments[2].type).toBe("text");
+  it("ignores a link not yet followed by a space", () => {
+    expect(getAtomicRanges("see [x](y)")).toEqual([]);
   });
 });

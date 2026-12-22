@@ -1,3 +1,5 @@
+import { MAX_BULLET_INDENT, getBulletInfo, getHeadingLevel } from "./lineSyntax";
+
 export interface CursorPosition {
   line: number;
   col: number;
@@ -67,122 +69,138 @@ export function deleteSelection(state: EditorState): EditorState {
   };
 }
 
-export function moveCursorLeft(state: EditorState, isShift: boolean): EditorState {
-  const { line, col } = state.cursor;
-  let newPos: CursorPosition;
+function withoutSelection(state: EditorState): EditorState {
+  return hasSelection(state) ? deleteSelection(state) : state;
+}
 
-  if (col > 0) {
-    newPos = { line, col: col - 1 };
-  } else if (line > 0) {
-    newPos = { line: line - 1, col: state.lines[line - 1].length };
-  } else {
-    newPos = state.cursor;
-  }
+function clampPosition(lines: string[], pos: CursorPosition): CursorPosition {
+  const line = Math.max(0, Math.min(pos.line, lines.length - 1));
+  const col = Math.max(0, Math.min(pos.col, lines[line].length));
+  return { line, col };
+}
 
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  if (hasSelection(state)) {
-    const { start } = getSelectionBounds(state.selectionAnchor!, state.cursor);
-    newPos = start;
-  }
-
+export function moveCursorTo(
+  state: EditorState,
+  pos: CursorPosition,
+  isShift: boolean
+): EditorState {
   return {
     ...state,
-    cursor: newPos,
-    selectionAnchor: null,
+    cursor: clampPosition(state.lines, pos),
+    selectionAnchor: isShift ? state.selectionAnchor ?? state.cursor : null,
   };
 }
 
-export function moveCursorRight(state: EditorState, isShift: boolean): EditorState {
-  const { line, col } = state.cursor;
-  const currentLine = state.lines[line];
-  let newPos: CursorPosition;
+export function setCursor(state: EditorState, pos: CursorPosition): EditorState {
+  return moveCursorTo(state, pos, false);
+}
 
-  if (col < currentLine.length) {
-    newPos = { line, col: col + 1 };
-  } else if (line < state.lines.length - 1) {
-    newPos = { line: line + 1, col: 0 };
-  } else {
-    newPos = state.cursor;
-  }
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  if (hasSelection(state)) {
-    const { end } = getSelectionBounds(state.selectionAnchor!, state.cursor);
-    newPos = end;
-  }
-
+export function setCursorWithAnchor(
+  state: EditorState,
+  cursorPos: CursorPosition,
+  anchorPos: CursorPosition
+): EditorState {
   return {
     ...state,
-    cursor: newPos,
-    selectionAnchor: null,
+    cursor: clampPosition(state.lines, cursorPos),
+    selectionAnchor: clampPosition(state.lines, anchorPos),
   };
+}
+
+export function selectAll(state: EditorState): EditorState {
+  const lastLine = state.lines.length - 1;
+  return {
+    ...state,
+    cursor: { line: lastLine, col: state.lines[lastLine].length },
+    selectionAnchor: { line: 0, col: 0 },
+  };
+}
+
+export function moveCursorLeft(state: EditorState, isShift: boolean): EditorState {
+  if (!isShift && hasSelection(state)) {
+    return moveCursorTo(state, getSelectionBounds(state.selectionAnchor!, state.cursor).start, false);
+  }
+  const { line, col } = state.cursor;
+  if (col > 0) return moveCursorTo(state, { line, col: col - 1 }, isShift);
+  if (line > 0) return moveCursorTo(state, { line: line - 1, col: state.lines[line - 1].length }, isShift);
+  return moveCursorTo(state, state.cursor, isShift);
+}
+
+export function moveCursorRight(state: EditorState, isShift: boolean): EditorState {
+  if (!isShift && hasSelection(state)) {
+    return moveCursorTo(state, getSelectionBounds(state.selectionAnchor!, state.cursor).end, false);
+  }
+  const { line, col } = state.cursor;
+  if (col < state.lines[line].length) return moveCursorTo(state, { line, col: col + 1 }, isShift);
+  if (line < state.lines.length - 1) return moveCursorTo(state, { line: line + 1, col: 0 }, isShift);
+  return moveCursorTo(state, state.cursor, isShift);
 }
 
 export function moveCursorUp(state: EditorState, isShift: boolean): EditorState {
   const { line, col } = state.cursor;
-  let newPos: CursorPosition;
-
-  if (line > 0) {
-    const newCol = Math.min(col, state.lines[line - 1].length);
-    newPos = { line: line - 1, col: newCol };
-  } else {
-    newPos = { line: 0, col: 0 };
-  }
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  return {
-    ...state,
-    cursor: newPos,
-    selectionAnchor: null,
-  };
+  const target = line > 0 ? { line: line - 1, col } : { line: 0, col: 0 };
+  return moveCursorTo(state, target, isShift);
 }
 
 export function moveCursorDown(state: EditorState, isShift: boolean): EditorState {
   const { line, col } = state.cursor;
-  const currentLine = state.lines[line];
-  let newPos: CursorPosition;
+  const target =
+    line < state.lines.length - 1
+      ? { line: line + 1, col }
+      : { line, col: state.lines[line].length };
+  return moveCursorTo(state, target, isShift);
+}
 
-  if (line < state.lines.length - 1) {
-    const newCol = Math.min(col, state.lines[line + 1].length);
-    newPos = { line: line + 1, col: newCol };
-  } else {
-    newPos = { line, col: currentLine.length };
+export function moveCursorToLineStart(state: EditorState, isShift: boolean): EditorState {
+  return moveCursorTo(state, { line: state.cursor.line, col: 0 }, isShift);
+}
+
+export function moveCursorToLineEnd(state: EditorState, isShift: boolean): EditorState {
+  const { line } = state.cursor;
+  return moveCursorTo(state, { line, col: state.lines[line].length }, isShift);
+}
+
+export function moveCursorToDocStart(state: EditorState, isShift: boolean): EditorState {
+  return moveCursorTo(state, { line: 0, col: state.cursor.col }, isShift);
+}
+
+export function moveCursorToDocEnd(state: EditorState, isShift: boolean): EditorState {
+  return moveCursorTo(state, { line: state.lines.length - 1, col: state.cursor.col }, isShift);
+}
+
+export function replaceLine(state: EditorState, lineIndex: number, text: string): EditorState {
+  if (state.lines[lineIndex] === undefined || state.lines[lineIndex] === text) {
+    return state;
   }
+  const newLines = [...state.lines];
+  newLines[lineIndex] = text;
+  return { ...state, lines: newLines };
+}
 
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
+export function replaceRange(
+  state: EditorState,
+  lineIndex: number,
+  startCol: number,
+  endCol: number,
+  text: string
+): EditorState {
+  const lineText = state.lines[lineIndex];
+  if (lineText === undefined) return state;
+  const replaced = replaceLine(
+    state,
+    lineIndex,
+    lineText.slice(0, startCol) + text + lineText.slice(endCol)
+  );
   return {
-    ...state,
-    cursor: newPos,
+    ...replaced,
+    cursor: { line: lineIndex, col: startCol + text.length },
     selectionAnchor: null,
   };
+}
+
+export function replaceBeforeCursor(state: EditorState, length: number, text: string): EditorState {
+  const { line, col } = state.cursor;
+  return replaceRange(state, line, Math.max(0, col - length), col, text);
 }
 
 export function backspace(state: EditorState): EditorState {
@@ -195,36 +213,21 @@ export function backspace(state: EditorState): EditorState {
 
   const bulletInfo = getBulletInfo(currentLine);
   if (bulletInfo && col > 0 && col <= bulletInfo.prefixLength) {
-    const newLine = currentLine.slice(bulletInfo.prefixLength);
-    const newLines = [...state.lines];
-    newLines[line] = newLine;
-    return {
-      lines: newLines,
-      cursor: { line, col: 0 },
-      selectionAnchor: null,
-    };
+    return replaceRange(state, line, 0, bulletInfo.prefixLength, "");
   }
 
   if (col > 0) {
-    const newLine = currentLine.slice(0, col - 1) + currentLine.slice(col);
-    const newLines = [...state.lines];
-    newLines[line] = newLine;
-    return {
-      lines: newLines,
-      cursor: { line, col: col - 1 },
-      selectionAnchor: null,
-    };
+    return replaceRange(state, line, col - 1, col, "");
   }
 
   if (line > 0) {
     const prevLine = state.lines[line - 1];
-    const newCol = prevLine.length;
     const newLines = [...state.lines];
     newLines[line - 1] = prevLine + currentLine;
     newLines.splice(line, 1);
     return {
       lines: newLines,
-      cursor: { line: line - 1, col: newCol },
+      cursor: { line: line - 1, col: prevLine.length },
       selectionAnchor: null,
     };
   }
@@ -241,119 +244,57 @@ export function deleteForward(state: EditorState): EditorState {
   const currentLine = state.lines[line];
 
   if (col < currentLine.length) {
-    const newLine = currentLine.slice(0, col) + currentLine.slice(col + 1);
-    const newLines = [...state.lines];
-    newLines[line] = newLine;
-    return {
-      ...state,
-      lines: newLines,
-    };
+    return replaceLine(state, line, currentLine.slice(0, col) + currentLine.slice(col + 1));
   }
 
   if (line < state.lines.length - 1) {
     const newLines = [...state.lines];
     newLines[line] = currentLine + state.lines[line + 1];
     newLines.splice(line + 1, 1);
-    return {
-      ...state,
-      lines: newLines,
-    };
+    return { ...state, lines: newLines };
   }
 
   return state;
 }
 
+export function insertCharacter(state: EditorState, char: string): EditorState {
+  const working = withoutSelection(state);
+  const { line, col } = working.cursor;
+  return replaceRange(working, line, col, col, char);
+}
+
 export function insertTab(state: EditorState): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const targetLine = workingState.lines[line];
-  const newLines = [...workingState.lines];
-  newLines[line] = targetLine.slice(0, col) + "\t" + targetLine.slice(col);
-
-  return {
-    lines: newLines,
-    cursor: { line, col: col + 1 },
-    selectionAnchor: null,
-  };
+  return insertCharacter(state, "\t");
 }
 
 export function insertNewline(state: EditorState): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const targetLine = workingState.lines[line];
-  const before = targetLine.slice(0, col);
-  const after = targetLine.slice(col);
-  const newLines = [...workingState.lines];
-  newLines[line] = before;
-  newLines.splice(line + 1, 0, after);
-
-  return {
-    lines: newLines,
-    cursor: { line: line + 1, col: 0 },
-    selectionAnchor: null,
-  };
-}
-
-export function insertCharacter(state: EditorState, char: string): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const targetLine = workingState.lines[line];
-  const newLines = [...workingState.lines];
-  newLines[line] = targetLine.slice(0, col) + char + targetLine.slice(col);
-
-  return {
-    lines: newLines,
-    cursor: { line, col: col + 1 },
-    selectionAnchor: null,
-  };
+  return insertText(state, "\n");
 }
 
 export function insertText(state: EditorState, text: string): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const currentLine = workingState.lines[line];
+  const working = withoutSelection(state);
+  const { line, col } = working.cursor;
+  const currentLine = working.lines[line];
   const before = currentLine.slice(0, col);
   const after = currentLine.slice(col);
 
   const textLines = text.split("\n");
-
-  if (textLines.length === 1) {
-    const newLines = [...workingState.lines];
-    newLines[line] = before + text + after;
-    return {
-      lines: newLines,
-      cursor: { line, col: col + text.length },
-      selectionAnchor: null,
-    };
-  }
-
-  const newLines = [...workingState.lines];
-  newLines[line] = before + textLines[0];
-
-  const middleLines = textLines.slice(1, -1);
   const lastTextLine = textLines[textLines.length - 1];
 
-  newLines.splice(line + 1, 0, ...middleLines, lastTextLine + after);
+  const newLines = [...working.lines];
+  if (textLines.length === 1) {
+    newLines[line] = before + text + after;
+  } else {
+    newLines[line] = before + textLines[0];
+    newLines.splice(line + 1, 0, ...textLines.slice(1, -1), lastTextLine + after);
+  }
 
   return {
     lines: newLines,
-    cursor: { line: line + textLines.length - 1, col: lastTextLine.length },
+    cursor: {
+      line: line + textLines.length - 1,
+      col: textLines.length === 1 ? col + text.length : lastTextLine.length,
+    },
     selectionAnchor: null,
   };
 }
@@ -366,240 +307,75 @@ export function createInitialState(): EditorState {
   };
 }
 
-export function swapLineUp(state: EditorState): EditorState {
+function swapLines(state: EditorState, delta: -1 | 1): EditorState {
   const { line, col } = state.cursor;
-
-  if (line === 0) {
+  const target = line + delta;
+  if (target < 0 || target >= state.lines.length) {
     return state;
   }
 
   const newLines = [...state.lines];
-  [newLines[line - 1], newLines[line]] = [newLines[line], newLines[line - 1]];
-
-  const newCol = Math.min(col, newLines[line - 1].length);
+  [newLines[line], newLines[target]] = [newLines[target], newLines[line]];
 
   return {
     lines: newLines,
-    cursor: { line: line - 1, col: newCol },
+    cursor: { line: target, col: Math.min(col, newLines[target].length) },
     selectionAnchor: null,
   };
+}
+
+export function swapLineUp(state: EditorState): EditorState {
+  return swapLines(state, -1);
 }
 
 export function swapLineDown(state: EditorState): EditorState {
-  const { line, col } = state.cursor;
-
-  if (line >= state.lines.length - 1) {
-    return state;
-  }
-
-  const newLines = [...state.lines];
-  [newLines[line], newLines[line + 1]] = [newLines[line + 1], newLines[line]];
-
-  const newCol = Math.min(col, newLines[line + 1].length);
-
-  return {
-    lines: newLines,
-    cursor: { line: line + 1, col: newCol },
-    selectionAnchor: null,
-  };
-}
-
-export function moveCursorToLineStart(state: EditorState, isShift: boolean): EditorState {
-  const newPos: CursorPosition = { line: state.cursor.line, col: 0 };
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  return {
-    ...state,
-    cursor: newPos,
-    selectionAnchor: null,
-  };
-}
-
-export function moveCursorToLineEnd(state: EditorState, isShift: boolean): EditorState {
-  const { line } = state.cursor;
-  const newPos: CursorPosition = { line, col: state.lines[line].length };
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  return {
-    ...state,
-    cursor: newPos,
-    selectionAnchor: null,
-  };
-}
-
-export function moveCursorToDocStart(state: EditorState, isShift: boolean): EditorState {
-  const { col } = state.cursor;
-  const newCol = Math.min(col, state.lines[0].length);
-  const newPos: CursorPosition = { line: 0, col: newCol };
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  return {
-    ...state,
-    cursor: newPos,
-    selectionAnchor: null,
-  };
-}
-
-export function moveCursorToDocEnd(state: EditorState, isShift: boolean): EditorState {
-  const { col } = state.cursor;
-  const lastLine = state.lines.length - 1;
-  const newCol = Math.min(col, state.lines[lastLine].length);
-  const newPos: CursorPosition = { line: lastLine, col: newCol };
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-
-  return {
-    ...state,
-    cursor: newPos,
-    selectionAnchor: null,
-  };
-}
-
-export function setCursor(state: EditorState, pos: CursorPosition): EditorState {
-  const line = Math.max(0, Math.min(pos.line, state.lines.length - 1));
-  const col = Math.max(0, Math.min(pos.col, state.lines[line].length));
-  return {
-    ...state,
-    cursor: { line, col },
-    selectionAnchor: null,
-  };
-}
-
-export function setCursorWithAnchor(
-  state: EditorState,
-  cursorPos: CursorPosition,
-  anchorPos: CursorPosition
-): EditorState {
-  const cursorLine = Math.max(0, Math.min(cursorPos.line, state.lines.length - 1));
-  const cursorCol = Math.max(0, Math.min(cursorPos.col, state.lines[cursorLine].length));
-  const anchorLine = Math.max(0, Math.min(anchorPos.line, state.lines.length - 1));
-  const anchorCol = Math.max(0, Math.min(anchorPos.col, state.lines[anchorLine].length));
-  return {
-    ...state,
-    cursor: { line: cursorLine, col: cursorCol },
-    selectionAnchor: { line: anchorLine, col: anchorCol },
-  };
-}
-
-export function selectAll(state: EditorState): EditorState {
-  const lastLine = state.lines.length - 1;
-  const lastCol = state.lines[lastLine].length;
-  return {
-    ...state,
-    cursor: { line: lastLine, col: lastCol },
-    selectionAnchor: { line: 0, col: 0 },
-  };
-}
-
-const BULLET_REGEX = /^(\t+)- /;
-const MAX_BULLET_INDENT = 5;
-
-export function getBulletInfo(line: string): { indentLevel: number; prefixLength: number } | null {
-  const match = line.match(BULLET_REGEX);
-  if (match) {
-    return {
-      indentLevel: match[1].length,
-      prefixLength: match[0].length,
-    };
-  }
-  return null;
-}
-
-export function isBulletLine(line: string): boolean {
-  return BULLET_REGEX.test(line);
+  return swapLines(state, 1);
 }
 
 export function insertCharacterWithBulletCheck(state: EditorState, char: string): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const currentLine = workingState.lines[line];
+  const working = withoutSelection(state);
 
   if (char === " ") {
-    const beforeCursor = currentLine.slice(0, col);
-    const potentialBulletMatch = beforeCursor.match(/^(\t*)-$/);
-    if (potentialBulletMatch) {
-      const existingTabs = potentialBulletMatch[1].length;
-      const indentLevel = Math.min(existingTabs + 1, MAX_BULLET_INDENT);
-      const afterCursor = currentLine.slice(col);
-      const newLineContent = "\t".repeat(indentLevel) + "- " + afterCursor;
-
-      const newLines = [...workingState.lines];
-      newLines[line] = newLineContent;
-
+    const { line, col } = working.cursor;
+    const currentLine = working.lines[line];
+    const potentialBullet = currentLine.slice(0, col).match(/^(\t*)-$/);
+    if (potentialBullet) {
+      const indentLevel = Math.min(potentialBullet[1].length + 1, MAX_BULLET_INDENT);
+      const prefix = "\t".repeat(indentLevel) + "- ";
       return {
-        lines: newLines,
-        cursor: { line, col: indentLevel + 2 },
+        ...replaceLine(working, line, prefix + currentLine.slice(col)),
+        cursor: { line, col: prefix.length },
         selectionAnchor: null,
       };
     }
   }
 
-  return insertCharacter(workingState, char);
+  return insertCharacter(working, char);
 }
 
 export function insertNewlineWithBullet(state: EditorState): EditorState {
-  let workingState = state;
-  if (hasSelection(state)) {
-    workingState = deleteSelection(state);
-  }
-
-  const { line, col } = workingState.cursor;
-  const currentLine = workingState.lines[line];
+  const working = withoutSelection(state);
+  const { line, col } = working.cursor;
+  const currentLine = working.lines[line];
   const bulletInfo = getBulletInfo(currentLine);
 
   if (!bulletInfo) {
-    return insertNewline(workingState);
+    return insertNewline(working);
   }
 
   const contentAfterPrefix = currentLine.slice(bulletInfo.prefixLength);
   if (contentAfterPrefix.trim() === "" && col <= bulletInfo.prefixLength) {
-    const newLines = [...workingState.lines];
-    newLines[line] = "";
     return {
-      lines: newLines,
+      ...replaceLine(working, line, ""),
       cursor: { line, col: 0 },
       selectionAnchor: null,
     };
   }
 
-  const before = currentLine.slice(0, col);
-  const after = currentLine.slice(col);
   const bulletPrefix = "\t".repeat(bulletInfo.indentLevel) + "- ";
-
-  const newLines = [...workingState.lines];
-  newLines[line] = before;
-  newLines.splice(line + 1, 0, bulletPrefix + after);
+  const newLines = [...working.lines];
+  newLines[line] = currentLine.slice(0, col);
+  newLines.splice(line + 1, 0, bulletPrefix + currentLine.slice(col));
 
   return {
     lines: newLines,
@@ -617,11 +393,8 @@ export function indentBullet(state: EditorState): EditorState {
     return insertTab(state);
   }
 
-  const newLines = [...state.lines];
-  newLines[line] = "\t" + currentLine;
-
   return {
-    lines: newLines,
+    ...replaceLine(state, line, "\t" + currentLine),
     cursor: { line, col: col + 1 },
     selectionAnchor: null,
   };
@@ -636,48 +409,11 @@ export function outdentBullet(state: EditorState): EditorState {
     return state;
   }
 
-  const newLines = [...state.lines];
-  newLines[line] = currentLine.slice(1);
-
   return {
-    lines: newLines,
+    ...replaceLine(state, line, currentLine.slice(1)),
     cursor: { line, col: Math.max(0, col - 1) },
     selectionAnchor: null,
   };
-}
-
-const HEADING_REGEX = /^(?:~S(\d+)~ )?(?:\^ )?(#{1,6}) /;
-
-export function getHeadingLevel(line: string): number {
-  const match = line.match(HEADING_REGEX);
-  if (match) {
-    return match[2].length;
-  }
-  return Infinity;
-}
-
-export function getScrollableLines(line: string): number | null {
-  const match = line.match(HEADING_REGEX);
-  if (match && match[1]) {
-    return parseInt(match[1], 10);
-  }
-  return null;
-}
-
-export function isScrollableHeading(line: string): boolean {
-  return /^~S\d+~ /.test(line);
-}
-
-export function removeScrollable(line: string): string {
-  return line.replace(/^~S\d+~ /, "");
-}
-
-export function isHeadingLine(line: string): boolean {
-  return HEADING_REGEX.test(line);
-}
-
-export function isCollapsedHeading(line: string): boolean {
-  return /^(?:~S\d+~ )?\^ #{1,6} /.test(line);
 }
 
 export function getHiddenLines(
@@ -693,10 +429,7 @@ export function getHiddenLines(
 
   let smallestLevel = Infinity;
   for (let i = rangeStart; i <= rangeEnd; i++) {
-    const level = getHeadingLevel(lines[i]);
-    if (level < smallestLevel) {
-      smallestLevel = level;
-    }
+    smallestLevel = Math.min(smallestLevel, getHeadingLevel(lines[i]));
   }
 
   if (smallestLevel === Infinity) {
@@ -705,8 +438,7 @@ export function getHiddenLines(
 
   for (let i = 0; i < lines.length; i++) {
     if (i >= rangeStart && i <= rangeEnd) continue;
-    const level = getHeadingLevel(lines[i]);
-    if (level > smallestLevel) {
+    if (getHeadingLevel(lines[i]) > smallestLevel) {
       hidden.add(i);
     }
   }
@@ -722,14 +454,8 @@ export function getCollapsedHiddenLines(
 
   for (const headingLine of collapsedHeadings) {
     if (headingLine >= lines.length) continue;
-    const headingLevel = getHeadingLevel(lines[headingLine]);
-    if (headingLevel === Infinity) continue;
-
-    for (let i = headingLine + 1; i < lines.length; i++) {
-      const level = getHeadingLevel(lines[i]);
-      if (level <= headingLevel) {
-        break;
-      }
+    const { end } = getHeadingSectionRange(lines, headingLine);
+    for (let i = headingLine + 1; i <= end; i++) {
       hidden.add(i);
     }
   }
@@ -748,8 +474,7 @@ export function getHeadingSectionRange(
 
   let end = headingLine;
   for (let i = headingLine + 1; i < lines.length; i++) {
-    const level = getHeadingLevel(lines[i]);
-    if (level <= headingLevel) {
+    if (getHeadingLevel(lines[i]) <= headingLevel) {
       break;
     }
     end = i;
@@ -758,24 +483,13 @@ export function getHeadingSectionRange(
   return { start: headingLine, end };
 }
 
-function findPreviousVisibleLine(
-  fromLine: number,
-  hiddenLines: Set<number>
-): number {
-  for (let i = fromLine - 1; i >= 0; i--) {
-    if (!hiddenLines.has(i)) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-function findNextVisibleLine(
+function findVisibleLine(
   lineCount: number,
   fromLine: number,
+  step: -1 | 1,
   hiddenLines: Set<number>
 ): number {
-  for (let i = fromLine + 1; i < lineCount; i++) {
+  for (let i = fromLine + step; i >= 0 && i < lineCount; i += step) {
     if (!hiddenLines.has(i)) {
       return i;
     }
@@ -791,115 +505,86 @@ function getSelectionLineRange(state: EditorState): { start: number; end: number
 
 function expandRangeToIncludeHidden(
   range: { start: number; end: number },
-  lines: string[],
+  lineCount: number,
   hiddenLines: Set<number>
 ): { start: number; end: number } {
-  let { start, end } = range;
-
-  for (let i = end + 1; i < lines.length; i++) {
-    if (hiddenLines.has(i)) {
-      end = i;
-    } else {
-      break;
-    }
+  let end = range.end;
+  while (end + 1 < lineCount && hiddenLines.has(end + 1)) {
+    end++;
   }
-
-  return { start, end };
+  return { start: range.start, end };
 }
 
-export function swapHeadingSectionUp(
+function swapHeadingSection(
   state: EditorState,
-  hiddenLines: Set<number>
+  hiddenLines: Set<number>,
+  direction: -1 | 1
 ): EditorState {
   const { line, col } = state.cursor;
   const lines = state.lines;
-
   const selectionRange = getSelectionLineRange(state);
-  const hasSelection = selectionRange !== null;
 
-  if (!hasSelection) {
-    const cursorLevel = getHeadingLevel(lines[line]);
-    if (cursorLevel === Infinity) {
-      return swapLineUp(state);
-    }
+  if (!selectionRange && getHeadingLevel(lines[line]) === Infinity) {
+    return swapLines(state, direction);
   }
 
-  const baseRange = selectionRange ?? { start: line, end: line };
-  const currentSection = hasSelection
-    ? expandRangeToIncludeHidden(baseRange, lines, hiddenLines)
+  const currentSection = selectionRange
+    ? expandRangeToIncludeHidden(selectionRange, lines.length, hiddenLines)
     : getHeadingSectionRange(lines, line);
 
-  const prevVisible = findPreviousVisibleLine(currentSection.start, hiddenLines);
-  if (prevVisible === -1) {
+  const neighborLine = findVisibleLine(
+    lines.length,
+    direction === -1 ? currentSection.start : currentSection.end,
+    direction,
+    hiddenLines
+  );
+  if (neighborLine === -1) {
     return state;
   }
 
-  const prevSection = getHeadingSectionRange(lines, prevVisible);
-
-  const currentLines = lines.slice(currentSection.start, currentSection.end + 1);
-  const prevLines = lines.slice(prevSection.start, prevSection.end + 1);
+  const neighborSection = getHeadingSectionRange(lines, neighborLine);
+  const [first, second] =
+    direction === -1 ? [neighborSection, currentSection] : [currentSection, neighborSection];
 
   const newLines = [...lines];
-
   newLines.splice(
-    prevSection.start,
-    currentSection.end - prevSection.start + 1,
-    ...currentLines,
-    ...prevLines
+    first.start,
+    second.end - first.start + 1,
+    ...lines.slice(second.start, second.end + 1),
+    ...lines.slice(first.start, first.end + 1)
   );
 
-  const lineOffset = prevSection.start - currentSection.start;
-  const newCursorLine = line + lineOffset;
-  const newCol = Math.min(col, newLines[newCursorLine].length);
+  const lineOffset =
+    direction === -1
+      ? neighborSection.start - currentSection.start
+      : neighborSection.end - currentSection.end;
 
-  let newAnchor: CursorPosition | null = null;
-  if (state.selectionAnchor) {
-    const anchorLine = state.selectionAnchor.line + lineOffset;
-    const anchorCol = Math.min(state.selectionAnchor.col, newLines[anchorLine].length);
-    newAnchor = { line: anchorLine, col: anchorCol };
-  }
+  const shift = (pos: CursorPosition): CursorPosition => {
+    const shiftedLine = pos.line + lineOffset;
+    return { line: shiftedLine, col: Math.min(pos.col, newLines[shiftedLine].length) };
+  };
 
   return {
     lines: newLines,
-    cursor: { line: newCursorLine, col: newCol },
-    selectionAnchor: newAnchor,
+    cursor: shift({ line, col }),
+    selectionAnchor: state.selectionAnchor ? shift(state.selectionAnchor) : null,
   };
 }
 
-export interface MarkdownLink {
-  text: string;
-  url: string;
-  startCol: number;
-  endCol: number;
+export function swapHeadingSectionUp(state: EditorState, hiddenLines: Set<number>): EditorState {
+  return swapHeadingSection(state, hiddenLines, -1);
 }
 
-const MARKDOWN_LINK_REGEX = /\[([^\]]*)\]\(([^)]*)\)/g;
-
-export function parseMarkdownLinks(text: string): MarkdownLink[] {
-  const links: MarkdownLink[] = [];
-  MARKDOWN_LINK_REGEX.lastIndex = 0;
-  let match;
-  while ((match = MARKDOWN_LINK_REGEX.exec(text)) !== null) {
-    links.push({
-      text: match[1],
-      url: match[2],
-      startCol: match.index,
-      endCol: match.index + match[0].length,
-    });
-  }
-  return links;
+export function swapHeadingSectionDown(state: EditorState, hiddenLines: Set<number>): EditorState {
+  return swapHeadingSection(state, hiddenLines, 1);
 }
 
 export function toggleInlineFormat(state: EditorState, marker: string): EditorState {
   if (!hasSelection(state) || !state.selectionAnchor) {
     const { line, col } = state.cursor;
-    const currentLine = state.lines[line];
-    const newLines = [...state.lines];
-    newLines[line] = currentLine.slice(0, col) + marker + marker + currentLine.slice(col);
     return {
-      lines: newLines,
+      ...replaceRange(state, line, col, col, marker + marker),
       cursor: { line, col: col + marker.length },
-      selectionAnchor: null,
     };
   }
 
@@ -912,37 +597,21 @@ export function toggleInlineFormat(state: EditorState, marker: string): EditorSt
   const line = start.line;
   const currentLine = state.lines[line];
   const selectedText = currentLine.slice(start.col, end.col);
-
   const beforeSel = currentLine.slice(0, start.col);
   const afterSel = currentLine.slice(end.col);
 
-  const alreadyWrapped =
-    beforeSel.endsWith(marker) && afterSel.startsWith(marker);
+  const alreadyWrapped = beforeSel.endsWith(marker) && afterSel.startsWith(marker);
+  const newLine = alreadyWrapped
+    ? beforeSel.slice(0, beforeSel.length - marker.length) + selectedText + afterSel.slice(marker.length)
+    : beforeSel + marker + selectedText + marker + afterSel;
 
-  const cursorIsAtStart = posEqual(state.cursor, start);
-
-  const newLines = [...state.lines];
-  if (alreadyWrapped) {
-    newLines[line] =
-      beforeSel.slice(0, beforeSel.length - marker.length) +
-      selectedText +
-      afterSel.slice(marker.length);
-    const offset = marker.length;
-    const newStart = { line, col: start.col - offset };
-    const newEnd = { line, col: end.col - offset };
-    return {
-      lines: newLines,
-      cursor: cursorIsAtStart ? newStart : newEnd,
-      selectionAnchor: cursorIsAtStart ? newEnd : newStart,
-    };
-  }
-
-  newLines[line] = beforeSel + marker + selectedText + marker + afterSel;
-  const offset = marker.length;
+  const offset = alreadyWrapped ? -marker.length : marker.length;
   const newStart = { line, col: start.col + offset };
   const newEnd = { line, col: end.col + offset };
+  const cursorIsAtStart = posEqual(state.cursor, start);
+
   return {
-    lines: newLines,
+    lines: replaceLine(state, line, newLine).lines,
     cursor: cursorIsAtStart ? newStart : newEnd,
     selectionAnchor: cursorIsAtStart ? newEnd : newStart,
   };
@@ -965,41 +634,8 @@ export function isUrlOrDomain(text: string): boolean {
   );
 }
 
-export function tryFormatUrlBeforeSpace(state: EditorState): EditorState | null {
-  const { line, col } = state.cursor;
-  const currentLine = state.lines[line];
-
-  if (col === 0 || currentLine[col - 1] !== " ") return null;
-
-  const textBeforeSpace = currentLine.slice(0, col - 1);
-  const lastBreakMatch = textBeforeSpace.match(/[\s](?=[^\s]*$)/);
-  const wordStart = lastBreakMatch ? lastBreakMatch.index! + 1 : 0;
-  const rawWord = textBeforeSpace.slice(wordStart);
-  const word = stripTrailingPunctuation(rawWord);
-
-  if (!word || !isUrlOrDomain(word)) return null;
-  if (wordStart > 0 && currentLine[wordStart - 1] === "(") return null;
-
-  const markdownLink = `[${word}](${word})`;
-  const before = currentLine.slice(0, wordStart);
-  const trailingPunct = rawWord.slice(word.length);
-  const after = trailingPunct + currentLine.slice(col - 1);
-  const newLines = [...state.lines];
-  newLines[line] = before + markdownLink + after;
-
-  return {
-    ...state,
-    lines: newLines,
-    cursor: { line, col: before.length + markdownLink.length + trailingPunct.length + 1 },
-  };
-}
-
-export function tryFormatUrlBeforeNewline(state: EditorState): EditorState | null {
-  const { line } = state.cursor;
-  if (line === 0) return null;
-
-  const prevLine = state.lines[line - 1];
-  const match = prevLine.match(/(\S+)$/);
+function linkifyTrailingWord(text: string): string | null {
+  const match = text.match(/(\S+)$/);
   if (!match) return null;
 
   const rawWord = match[1];
@@ -1007,153 +643,32 @@ export function tryFormatUrlBeforeNewline(state: EditorState): EditorState | nul
   const word = stripTrailingPunctuation(rawWord);
 
   if (!word || !isUrlOrDomain(word)) return null;
-  if (wordStart > 0 && prevLine[wordStart - 1] === "(") return null;
+  if (wordStart > 0 && text[wordStart - 1] === "(") return null;
 
-  const markdownLink = `[${word}](${word})`;
-  const trailingPunct = rawWord.slice(word.length);
-  const newLines = [...state.lines];
-  newLines[line - 1] = prevLine.slice(0, wordStart) + markdownLink + trailingPunct;
+  return text.slice(0, wordStart) + `[${word}](${word})` + rawWord.slice(word.length);
+}
+
+export function tryFormatUrlBeforeSpace(state: EditorState): EditorState | null {
+  const { line, col } = state.cursor;
+  const currentLine = state.lines[line];
+
+  if (col === 0 || currentLine[col - 1] !== " ") return null;
+
+  const linkified = linkifyTrailingWord(currentLine.slice(0, col - 1));
+  if (linkified === null) return null;
 
   return {
-    ...state,
-    lines: newLines,
+    ...replaceLine(state, line, linkified + currentLine.slice(col - 1)),
+    cursor: { line, col: linkified.length + 1 },
   };
 }
 
-export function getVisualRow(col: number, lineWidth: number): number {
-  return lineWidth > 0 ? Math.floor(col / lineWidth) : 0;
-}
+export function tryFormatUrlBeforeNewline(state: EditorState): EditorState | null {
+  const { line } = state.cursor;
+  if (line === 0) return null;
 
-export function getVisualRowCount(lineLength: number, lineWidth: number): number {
-  if (lineWidth <= 0) return 1;
-  return Math.max(1, Math.ceil(lineLength / lineWidth));
-}
+  const linkified = linkifyTrailingWord(state.lines[line - 1]);
+  if (linkified === null) return null;
 
-export function moveCursorUpWrapped(
-  state: EditorState,
-  lineWidth: number,
-  isShift: boolean
-): EditorState {
-  if (lineWidth <= 0) return moveCursorUp(state, isShift);
-
-  const { line, col } = state.cursor;
-  const visualRow = getVisualRow(col, lineWidth);
-  const visualCol = col % lineWidth;
-
-  let newPos: CursorPosition;
-
-  if (visualRow > 0) {
-    const newCol = Math.min((visualRow - 1) * lineWidth + visualCol, state.lines[line].length);
-    newPos = { line, col: newCol };
-  } else if (line > 0) {
-    const prevLineLen = state.lines[line - 1].length;
-    const prevVisualRows = getVisualRowCount(prevLineLen, lineWidth);
-    const newCol = Math.min((prevVisualRows - 1) * lineWidth + visualCol, prevLineLen);
-    newPos = { line: line - 1, col: newCol };
-  } else {
-    newPos = { line: 0, col: 0 };
-  }
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-  return { ...state, cursor: newPos, selectionAnchor: null };
-}
-
-export function moveCursorDownWrapped(
-  state: EditorState,
-  lineWidth: number,
-  isShift: boolean
-): EditorState {
-  if (lineWidth <= 0) return moveCursorDown(state, isShift);
-
-  const { line, col } = state.cursor;
-  const lineLen = state.lines[line].length;
-  const visualRow = getVisualRow(col, lineWidth);
-  const visualCol = col % lineWidth;
-  const totalVisualRows = getVisualRowCount(lineLen, lineWidth);
-
-  let newPos: CursorPosition;
-
-  if (visualRow < totalVisualRows - 1) {
-    const newCol = Math.min((visualRow + 1) * lineWidth + visualCol, lineLen);
-    newPos = { line, col: newCol };
-  } else if (line < state.lines.length - 1) {
-    const newCol = Math.min(visualCol, state.lines[line + 1].length);
-    newPos = { line: line + 1, col: newCol };
-  } else {
-    newPos = { line, col: lineLen };
-  }
-
-  if (isShift) {
-    return {
-      ...state,
-      cursor: newPos,
-      selectionAnchor: state.selectionAnchor ?? state.cursor,
-    };
-  }
-  return { ...state, cursor: newPos, selectionAnchor: null };
-}
-
-export function swapHeadingSectionDown(
-  state: EditorState,
-  hiddenLines: Set<number>
-): EditorState {
-  const { line, col } = state.cursor;
-  const lines = state.lines;
-
-  const selectionRange = getSelectionLineRange(state);
-  const hasSelection = selectionRange !== null;
-
-  if (!hasSelection) {
-    const cursorLevel = getHeadingLevel(lines[line]);
-    if (cursorLevel === Infinity) {
-      return swapLineDown(state);
-    }
-  }
-
-  const baseRange = selectionRange ?? { start: line, end: line };
-  const currentSection = hasSelection
-    ? expandRangeToIncludeHidden(baseRange, lines, hiddenLines)
-    : getHeadingSectionRange(lines, line);
-
-  const nextVisible = findNextVisibleLine(lines.length, currentSection.end, hiddenLines);
-  if (nextVisible === -1) {
-    return state;
-  }
-
-  const nextSection = getHeadingSectionRange(lines, nextVisible);
-
-  const currentLines = lines.slice(currentSection.start, currentSection.end + 1);
-  const nextLines = lines.slice(nextSection.start, nextSection.end + 1);
-
-  const newLines = [...lines];
-
-  newLines.splice(
-    currentSection.start,
-    nextSection.end - currentSection.start + 1,
-    ...nextLines,
-    ...currentLines
-  );
-
-  const lineOffset = nextSection.end - currentSection.end;
-  const newCursorLine = line + lineOffset;
-  const newCol = Math.min(col, newLines[newCursorLine].length);
-
-  let newAnchor: CursorPosition | null = null;
-  if (state.selectionAnchor) {
-    const anchorLine = state.selectionAnchor.line + lineOffset;
-    const anchorCol = Math.min(state.selectionAnchor.col, newLines[anchorLine].length);
-    newAnchor = { line: anchorLine, col: anchorCol };
-  }
-
-  return {
-    lines: newLines,
-    cursor: { line: newCursorLine, col: newCol },
-    selectionAnchor: newAnchor,
-  };
+  return replaceLine(state, line - 1, linkified);
 }

@@ -1,19 +1,50 @@
 import { useState, useCallback } from "react";
-import type { Document } from "./documentModel";
 import type { FindReplaceMatch } from "./FindReplace";
+import { replaceRange, setCursorWithAnchor, type EditorState } from "./editorActions";
+import type { EditorUpdater } from "./useEditorState";
 
 interface UseFindReplaceProps {
-  lines: string[];
-  document: Document;
-  updateDocument: (doc: Document) => void;
+  applyEdit: (updater: EditorUpdater) => void;
+  applyNavigation: (updater: EditorUpdater) => void;
   editorRef: React.RefObject<HTMLDivElement | null>;
   getSelectedText: () => string;
 }
 
+export function replaceAllInLine(line: string, searchText: string, replacement: string): string {
+  if (!searchText) return line;
+  const lowerLine = line.toLowerCase();
+  const lowerSearch = searchText.toLowerCase();
+  let result = "";
+  let searchStart = 0;
+  let idx: number;
+  while ((idx = lowerLine.indexOf(lowerSearch, searchStart)) !== -1) {
+    result += line.slice(searchStart, idx) + replacement;
+    searchStart = idx + searchText.length;
+  }
+  return result + line.slice(searchStart);
+}
+
+export function replaceAllInState(
+  state: EditorState,
+  searchText: string,
+  replacement: string
+): EditorState {
+  const newLines = state.lines.map((line) => replaceAllInLine(line, searchText, replacement));
+  if (newLines.every((line, i) => line === state.lines[i])) return state;
+  const cursorLine = Math.min(state.cursor.line, newLines.length - 1);
+  return {
+    lines: newLines,
+    cursor: {
+      line: cursorLine,
+      col: Math.min(state.cursor.col, newLines[cursorLine].length),
+    },
+    selectionAnchor: null,
+  };
+}
+
 export function useFindReplace({
-  lines,
-  document,
-  updateDocument,
+  applyEdit,
+  applyNavigation,
   editorRef,
   getSelectedText,
 }: UseFindReplaceProps) {
@@ -28,88 +59,43 @@ export function useFindReplace({
 
   const handleFindReplaceNavigate = useCallback(
     (line: number, startCol: number, endCol: number) => {
-      updateDocument({
-        ...document,
-        editor: {
-          ...document.editor,
-          cursor: { line, col: endCol },
-          selectionAnchor: { line, col: startCol },
-        },
-      });
+      applyNavigation((s) => setCursorWithAnchor(s, { line, col: endCol }, { line, col: startCol }));
     },
-    [document, updateDocument]
+    [applyNavigation]
   );
 
   const handleFindReplaceReplace = useCallback(
     (match: FindReplaceMatch, replacement: string) => {
-      const newLines = [...lines];
-      const line = newLines[match.line];
-      newLines[match.line] =
-        line.slice(0, match.startCol) + replacement + line.slice(match.endCol);
-      updateDocument({
-        ...document,
-        editor: {
-          ...document.editor,
-          lines: newLines,
-          cursor: { line: match.line, col: match.startCol + replacement.length },
-          selectionAnchor: null,
-        },
-      });
+      applyEdit((s) => replaceRange(s, match.line, match.startCol, match.endCol, replacement));
     },
-    [lines, document, updateDocument]
+    [applyEdit]
   );
 
   const handleFindReplaceAll = useCallback(
     (searchText: string, replacement: string) => {
-      const lowerSearch = searchText.toLowerCase();
-      const newLines = lines.map((line) => {
-        let result = "";
-        const lowerLine = line.toLowerCase();
-        let searchStart = 0;
-        while (true) {
-          const idx = lowerLine.indexOf(lowerSearch, searchStart);
-          if (idx === -1) {
-            result += line.slice(searchStart);
-            break;
-          }
-          result += line.slice(searchStart, idx) + replacement;
-          searchStart = idx + searchText.length;
-        }
-        return result;
-      });
-      updateDocument({
-        ...document,
-        editor: {
-          ...document.editor,
-          lines: newLines,
-          selectionAnchor: null,
-        },
-      });
+      applyEdit((s) => replaceAllInState(s, searchText, replacement));
     },
-    [lines, document, updateDocument]
+    [applyEdit]
   );
 
   const handleToggleFindReplaceReplace = useCallback(() => {
     setFindReplaceShowReplace((prev) => !prev);
   }, []);
 
-  const openFind = useCallback(() => {
-    const selected = getSelectedText();
-    if (selected && !selected.includes("\n")) {
-      setInitialSearchText(selected);
-    }
-    setFindReplaceOpen(true);
-    setFindReplaceShowReplace(false);
-  }, [getSelectedText]);
+  const open = useCallback(
+    (showReplace: boolean) => {
+      const selected = getSelectedText();
+      if (selected && !selected.includes("\n")) {
+        setInitialSearchText(selected);
+      }
+      setFindReplaceOpen(true);
+      setFindReplaceShowReplace(showReplace);
+    },
+    [getSelectedText]
+  );
 
-  const openReplace = useCallback(() => {
-    const selected = getSelectedText();
-    if (selected && !selected.includes("\n")) {
-      setInitialSearchText(selected);
-    }
-    setFindReplaceOpen(true);
-    setFindReplaceShowReplace(true);
-  }, [getSelectedText]);
+  const openFind = useCallback(() => open(false), [open]);
+  const openReplace = useCallback(() => open(true), [open]);
 
   return {
     findReplaceOpen,

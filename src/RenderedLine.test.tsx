@@ -268,3 +268,69 @@ describe("RenderedLine", () => {
     });
   });
 });
+
+describe("RenderedLine multi-line selection", () => {
+  it("draws the line-end selection marker only once, after the last segment", () => {
+    const { container } = render(
+      <RenderedLine
+        lineText="foo **bar** baz"
+        lineIndex={0}
+        cursor={{ line: 1, col: 2 }}
+        selectionAnchor={{ line: 0, col: 0 }}
+        hasSelection={true}
+        cursorVisible={true}
+        headingInfo={null}
+        bulletInfo={null}
+      />
+    );
+    expect(container.querySelectorAll(".selection-line-end")).toHaveLength(1);
+  });
+
+  it("draws the line-end marker after a trailing formatted segment", () => {
+    const { container } = render(
+      <RenderedLine
+        lineText="foo **bar**"
+        lineIndex={0}
+        cursor={{ line: 1, col: 2 }}
+        selectionAnchor={{ line: 0, col: 0 }}
+        hasSelection={true}
+        cursorVisible={true}
+        headingInfo={null}
+        bulletInfo={null}
+      />
+    );
+    expect(container.querySelectorAll(".selection-line-end")).toHaveLength(1);
+  });
+
+  it("marks an empty line inside a selection", () => {
+    const { container } = render(
+      <RenderedLine
+        lineText=""
+        lineIndex={1}
+        cursor={{ line: 2, col: 0 }}
+        selectionAnchor={{ line: 0, col: 0 }}
+        hasSelection={true}
+        cursorVisible={true}
+        headingInfo={null}
+        bulletInfo={null}
+      />
+    );
+    expect(container.querySelectorAll(".selection-line-end")).toHaveLength(1);
+  });
+
+  it("does not mark the last line of a selection", () => {
+    const { container } = render(
+      <RenderedLine
+        lineText="foo"
+        lineIndex={1}
+        cursor={{ line: 1, col: 2 }}
+        selectionAnchor={{ line: 0, col: 0 }}
+        hasSelection={true}
+        cursorVisible={true}
+        headingInfo={null}
+        bulletInfo={null}
+      />
+    );
+    expect(container.querySelectorAll(".selection-line-end")).toHaveLength(0);
+  });
+});

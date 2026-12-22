@@ -1,7 +1,8 @@
 import { useRef, useCallback } from "react";
 import type { CursorPosition } from "./useEditorState";
-import type { BulletInfo, HeadingInfo } from "./useMarkdown";
-import { parseLineSegments, splitTextWithFormats } from "./jsxBlocks";
+import { parseLineSegments, splitTextWithFormats, type LineSegment } from "./jsxBlocks";
+import { getHiddenPrefixLength } from "./lineSyntax";
+import { getDisplayOffset, getLineTextRoot } from "./domPosition";
 
 export function isWordChar(char: string): boolean {
   return /[a-zA-Z0-9]/.test(char);
@@ -38,21 +39,31 @@ export function displayColToRawCol(lineText: string, displayCol: number, isCurso
   return displayColToRawColInSegments(segments, lineText.length, displayCol, isCursorLine);
 }
 
-function getSegmentDisplayLen(seg: ReturnType<typeof parseLineSegments>[number], isCursorLine: boolean): number {
+function getFormatInnerSegments(seg: Extract<LineSegment, { type: "format" }>): LineSegment[] {
+  const markerLen = seg.format.markerLength;
+  return splitTextWithFormats({
+    type: "text",
+    content: seg.format.content,
+    startCol: seg.startCol + markerLen,
+    endCol: seg.endCol - markerLen,
+  });
+}
+
+function getSegmentDisplayLen(seg: LineSegment, isCursorLine: boolean): number {
   if (seg.type === "link") return seg.link.text.length;
   if (seg.type === "jsx") return 0;
   if (seg.type === "format") {
-    const markerLen = seg.format.markerLength;
-    const contentStart = seg.startCol + markerLen;
-    const innerSegs = splitTextWithFormats({ type: "text", content: seg.format.content, startCol: contentStart, endCol: seg.endCol - markerLen });
-    const contentDisplayLen = innerSegs.reduce((sum, s) => sum + getSegmentDisplayLen(s, isCursorLine), 0);
-    return isCursorLine ? markerLen + contentDisplayLen + markerLen : contentDisplayLen;
+    const contentLen = getFormatInnerSegments(seg).reduce(
+      (sum, s) => sum + getSegmentDisplayLen(s, isCursorLine),
+      0
+    );
+    return isCursorLine ? contentLen + 2 * seg.format.markerLength : contentLen;
   }
   return seg.content.length;
 }
 
 function displayColToRawColInSegments(
-  segments: ReturnType<typeof parseLineSegments>,
+  segments: LineSegment[],
   lineLen: number,
   displayCol: number,
   isCursorLine: boolean
@@ -60,40 +71,23 @@ function displayColToRawColInSegments(
   let displayOffset = 0;
 
   for (const seg of segments) {
-    if (seg.type === "link") {
-      const linkDisplayLen = seg.link.text.length;
-      if (displayCol <= displayOffset + linkDisplayLen) {
-        if (displayCol <= displayOffset) return seg.startCol;
-        return seg.endCol;
+    const displayLen = getSegmentDisplayLen(seg, isCursorLine);
+    if (seg.type !== "jsx" && displayCol <= displayOffset + displayLen) {
+      const offsetInSeg = displayCol - displayOffset;
+      if (seg.type === "link") {
+        return offsetInSeg <= 0 ? seg.startCol : seg.endCol;
       }
-      displayOffset += linkDisplayLen;
-    } else if (seg.type === "jsx") {
-      displayOffset += 0;
-    } else if (seg.type === "format") {
-      const markerLen = seg.format.markerLength;
-      const contentStart = seg.startCol + markerLen;
-      const innerSegs = splitTextWithFormats({ type: "text", content: seg.format.content, startCol: contentStart, endCol: seg.endCol - markerLen });
-      const contentDisplayLen = innerSegs.reduce((sum, s) => sum + getSegmentDisplayLen(s, isCursorLine), 0);
-      const totalDisplayLen = isCursorLine ? markerLen + contentDisplayLen + markerLen : contentDisplayLen;
-
-      if (displayCol <= displayOffset + totalDisplayLen) {
-        if (isCursorLine) {
-          const offsetInSeg = displayCol - displayOffset;
-          return seg.startCol + offsetInSeg;
-        } else {
-          const offsetInContent = displayCol - displayOffset;
-          return displayColToRawColInSegments(innerSegs, seg.endCol - markerLen, offsetInContent, isCursorLine);
-        }
+      if (seg.type === "format" && !isCursorLine) {
+        return displayColToRawColInSegments(
+          getFormatInnerSegments(seg),
+          seg.endCol - seg.format.markerLength,
+          offsetInSeg,
+          isCursorLine
+        );
       }
-      displayOffset += totalDisplayLen;
-    } else {
-      const textLen = seg.content.length;
-      if (displayCol <= displayOffset + textLen) {
-        const offsetInSeg = displayCol - displayOffset;
-        return seg.startCol + offsetInSeg;
-      }
-      displayOffset += textLen;
+      return seg.startCol + offsetInSeg;
     }
+    displayOffset += displayLen;
   }
 
   return lineLen;
@@ -103,8 +97,6 @@ interface UseMouseSelectionOptions {
   lines: string[];
   lineRefs: React.RefObject<Map<number, HTMLDivElement>>;
   currentCursorLine: number;
-  getBulletInfo: (lineIndex: number) => BulletInfo | null;
-  getHeadingInfo: (lineIndex: number) => HeadingInfo | null;
   onClickAt: (pos: CursorPosition) => void;
   onDragTo: (pos: CursorPosition, anchor: CursorPosition) => void;
 }
@@ -113,8 +105,6 @@ export function useMouseSelection({
   lines,
   lineRefs,
   currentCursorLine,
-  getBulletInfo,
-  getHeadingInfo,
   onClickAt,
   onDragTo,
 }: UseMouseSelectionOptions) {
@@ -169,17 +159,9 @@ export function useMouseSelection({
         return { line: targetLine, col: 0 };
       }
 
-      const bulletInfo = getBulletInfo(targetLine);
-      const headingInfo = getHeadingInfo(targetLine);
-      const hideBulletPrefix = !!bulletInfo;
-      const hideHeadingPrefix = headingInfo && currentCursorLine !== targetLine;
-
-      let prefixLen = 0;
-      if (hideHeadingPrefix) {
-        prefixLen = headingInfo.prefixLength;
-      } else if (hideBulletPrefix) {
-        prefixLen = bulletInfo.prefixLength;
-      }
+      const lineText = lines[targetLine] ?? "";
+      const isCursorLine = targetLine === currentCursorLine;
+      const prefixLen = getHiddenPrefixLength(lineText, isCursorLine);
 
       const lineTextEl = lineEl.querySelector(".line-text");
       const ownerDoc = lineEl.ownerDocument;
@@ -190,12 +172,12 @@ export function useMouseSelection({
         if (clientX <= rect.left) {
           return { line: targetLine, col: 0 };
         }
-        return { line: targetLine, col: lines[targetLine]?.length ?? 0 };
+        return { line: targetLine, col: lineText.length };
       }
 
       const rangeRect = range.getBoundingClientRect();
       if (clientX > rangeRect.right + 4) {
-        return { line: targetLine, col: lines[targetLine]?.length ?? 0 };
+        return { line: targetLine, col: lineText.length };
       }
 
       if (lineTextEl && !lineTextEl.contains(range.startContainer)) {
@@ -203,32 +185,19 @@ export function useMouseSelection({
         if (clientX < lineTextRect.left) {
           return { line: targetLine, col: prefixLen };
         }
-        return { line: targetLine, col: lines[targetLine]?.length ?? 0 };
+        return { line: targetLine, col: lineText.length };
       }
 
-      const walkRoot = lineTextEl || lineEl;
-      let displayCol = 0;
-      const walker = ownerDoc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT);
-      let node: Text | null;
-      while ((node = walker.nextNode() as Text | null)) {
-        if (node === range.startContainer) {
-          displayCol += range.startOffset;
-          break;
-        }
-        displayCol += node.textContent?.length ?? 0;
-      }
-
-      const displayText = lines[targetLine] ?? "";
-      const rawDisplayText = hideHeadingPrefix
-        ? displayText.slice(prefixLen)
-        : hideBulletPrefix
-          ? displayText.slice(prefixLen)
-          : displayText;
-      const col = displayColToRawCol(rawDisplayText, displayCol, targetLine === currentCursorLine);
+      const displayCol = getDisplayOffset(
+        getLineTextRoot(lineEl),
+        range.startContainer,
+        range.startOffset
+      );
+      const col = displayColToRawCol(lineText.slice(prefixLen), displayCol, isCursorLine);
 
       return { line: targetLine, col: col + prefixLen };
     },
-    [lines, lineRefs, currentCursorLine, getBulletInfo, getHeadingInfo]
+    [lines, lineRefs, currentCursorLine]
   );
 
   const handleMouseDown = useCallback(

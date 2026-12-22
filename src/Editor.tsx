@@ -15,7 +15,10 @@ import { ClaudeDelegateModal } from "./components/ClaudeDelegateModal";
 import { FindReplace } from "./FindReplace";
 import { RenderedLine } from "./RenderedLine";
 import { LineGutter } from "./LineGutter";
-import { getHeadingSectionRange } from "./editorActions";
+import { createInitialState, getHeadingSectionRange } from "./editorActions";
+import { createDocument } from "./documentModel";
+
+const BODY_LINE_HEIGHT_PX = 27;
 
 function Editor() {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -27,7 +30,7 @@ function Editor() {
     cursor,
     selectionAnchor,
     hasSelection,
-    hiddenLines,
+    focusModeHiddenLines,
     collapsedHeadings,
     scrollableHeadings,
     allHiddenLines,
@@ -35,14 +38,16 @@ function Editor() {
     removeScrollable,
     handleKeyDown: handleEditorKeyDown,
     handleKeyUp: handleEditorKeyUp,
+    handleBlur: handleEditorBlur,
     handleClickAt,
     handleDragTo,
     handleCursorNavTo,
     handlePaste,
     handleCopy,
-    updateDocument,
+    applyEdit,
+    applyNavigation,
+    loadDocument,
     updateMetadata,
-    applyMacro,
   } = useEditorState();
 
   const { saveState, flushSave, journalDir, homeDir, changeJournalDir } = usePersistence(document, updateMetadata);
@@ -53,39 +58,29 @@ function Editor() {
   const {
     cursorVisible,
     cursorAffinity,
-    setCursorApproachDirection,
-    getInlineBlockEndingBefore,
-    getInlineBlockStartingAfter,
-    navigateWrappedLine,
-    navigateWrappedLineEdge,
+    handleKeyDown: handleCursorKeyDown,
     markClickInput,
     markKeyInput,
   } = useCursorBehavior({
     lines,
     cursor,
-    document,
-    updateDocument,
     lineRefs,
-    hiddenLines,
+    focusModeHiddenLines,
+    applyNavigation,
+    handleCursorNavTo,
   });
 
   const {
     selectedBlockRange,
     handleBlockSelect,
     handleBlockStateChange,
-    handleBlockDelete,
-    clearBlockSelection,
-  } = useBlockManipulation({
-    lines,
-    cursor,
-    document,
-    updateDocument,
-  });
+    handleKeyDown: handleBlockKeyDown,
+  } = useBlockManipulation({ lines, cursor, hasSelection, applyEdit });
 
-  const { navigatePrev, navigateNext, hasPrev, hasNext } = useEntryNavigation(
+  const { navigatePrev, navigateNext } = useEntryNavigation(
     document.metadata.filepath ?? null,
     journalDir,
-    updateDocument,
+    loadDocument,
     flushSave
   );
 
@@ -100,14 +95,14 @@ function Editor() {
     handleToggleFindReplaceReplace,
     openFind,
     openReplace,
-  } = useFindReplace({ lines, document, updateDocument, editorRef, getSelectedText: handleCopy });
+  } = useFindReplace({ applyEdit, applyNavigation, editorRef, getSelectedText: handleCopy });
 
   const {
     claudeModal,
     handleSelectMacro,
     handleClaudeConfirm,
     handleClaudeCancel,
-  } = useMacroModal({ lines, cursor, document, updateDocument, applyMacro });
+  } = useMacroModal({ applyEdit });
 
   const {
     isOpen: showAutocomplete,
@@ -134,8 +129,6 @@ function Editor() {
     lines,
     lineRefs,
     currentCursorLine: cursor.line,
-    getBulletInfo,
-    getHeadingInfo,
     onClickAt: handleClickAt,
     onDragTo: handleDragTo,
   });
@@ -148,33 +141,34 @@ function Editor() {
     [baseHandleMouseDown, markClickInput]
   );
 
+  const newEntry = useCallback(() => {
+    flushSave();
+    loadDocument(createDocument(createInitialState()));
+  }, [flushSave, loadDocument]);
+
+  const shortcuts = useMemo(
+    () => ({ openFind, openReplace, navigatePrev, navigateNext, newEntry }),
+    [openFind, openReplace, navigatePrev, navigateNext, newEntry]
+  );
+
+  const keyHandlers = useMemo(
+    () => [handleBlockKeyDown, handleMacroKeyDown, handleCursorKeyDown],
+    [handleBlockKeyDown, handleMacroKeyDown, handleCursorKeyDown]
+  );
+
   const { handleKeyDown, handlePasteEvent, handleCopyEvent } = useKeyboardHandling({
-    cursor,
-    hasSelection,
-    hiddenLines,
-    selectedBlockRange,
+    onKeyInput: markKeyInput,
+    shortcuts,
+    handlers: keyHandlers,
     handleEditorKeyDown,
     handlePaste,
     handleCopy,
-    handleBlockDelete,
-    clearBlockSelection,
-    getInlineBlockEndingBefore,
-    getInlineBlockStartingAfter,
-    handleMacroKeyDown,
-    markKeyInput,
-    navigatePrev,
-    navigateNext,
-    hasPrev,
-    hasNext,
-    flushSave,
-    updateDocument,
-    onOpenFind: openFind,
-    onOpenReplace: openReplace,
-    navigateWrappedLine,
-    navigateWrappedLineEdge,
-    setCursorApproachDirection,
-    handleCursorNavTo,
   });
+
+  const handleBlur = useCallback(() => {
+    handleEditorBlur();
+    flushSave();
+  }, [handleEditorBlur, flushSave]);
 
   useEffect(() => {
     editorRef.current?.focus();
@@ -212,8 +206,7 @@ function Editor() {
       if (collapsedHeadings.has(lineIndex)) {
         return renderLine(lineText, lineIndex);
       }
-      const lineHeight = 27;
-      const maxHeight = sectionInfo.scrollLines * lineHeight;
+      const maxHeight = sectionInfo.scrollLines * BODY_LINE_HEIGHT_PX;
       return (
         <div key={lineIndex}>
           {renderLine(lineText, lineIndex)}
@@ -276,9 +269,6 @@ function Editor() {
             onBlockStateChange={(startCol, endCol, newComponent) =>
               handleBlockStateChange(lineIndex, startCol, endCol, newComponent)
             }
-            onBlockDelete={(startCol, endCol) =>
-              handleBlockDelete(lineIndex, startCol, endCol)
-            }
           />
         </div>
         {isScrollableHead && (
@@ -306,7 +296,7 @@ function Editor() {
       onKeyUp={handleEditorKeyUp}
       onPaste={handlePasteEvent}
       onCopy={handleCopyEvent}
-      onBlur={flushSave}
+      onBlur={handleBlur}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}

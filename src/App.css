@@ -209,12 +209,6 @@ html, body, #root {
   border-radius: 4px;
 }
 
-.jsx-placeholder {
-  background-color: rgba(80, 80, 120, 0.3);
-  color: #b0b0e0;
-  padding: 2px 8px;
-  border-radius: 4px;
-}
 
 .jsx-block-line {
   min-height: 27px;

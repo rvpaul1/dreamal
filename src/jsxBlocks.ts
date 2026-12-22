@@ -9,72 +9,6 @@ export interface ParsedComponent {
   children: ParsedComponent[];
 }
 
-export interface JSXBlock {
-  startLine: number;
-  endLine: number;
-  startCol: number;
-  endCol: number;
-  raw: string;
-  component: ParsedComponent | null;
-  error?: string;
-}
-
-const JSX_BLOCK_PATTERN = /\{\{\{JSX:([\s\S]*?)\}\}\}/g;
-
-export function findJSXBlocks(lines: string[]): JSXBlock[] {
-  const fullText = lines.join("\n");
-  const blocks: JSXBlock[] = [];
-
-  let match;
-  while ((match = JSX_BLOCK_PATTERN.exec(fullText)) !== null) {
-    const startOffset = match.index;
-    const endOffset = match.index + match[0].length;
-    const jsxContent = match[1];
-
-    const { line: startLine, col: startCol } = offsetToPosition(
-      lines,
-      startOffset
-    );
-    const { line: endLine, col: endCol } = offsetToPosition(lines, endOffset);
-
-    let component: ParsedComponent | null = null;
-    let error: string | undefined;
-
-    try {
-      component = parseJSX(jsxContent.trim());
-    } catch (e) {
-      error = e instanceof Error ? e.message : "Parse error";
-    }
-
-    blocks.push({
-      startLine,
-      endLine,
-      startCol,
-      endCol,
-      raw: match[0],
-      component,
-      error,
-    });
-  }
-
-  return blocks;
-}
-
-function offsetToPosition(
-  lines: string[],
-  offset: number
-): { line: number; col: number } {
-  let remaining = offset;
-  for (let i = 0; i < lines.length; i++) {
-    const lineLen = lines[i].length + 1;
-    if (remaining < lineLen) {
-      return { line: i, col: remaining };
-    }
-    remaining -= lineLen;
-  }
-  return { line: lines.length - 1, col: lines[lines.length - 1]?.length || 0 };
-}
-
 export function parseJSX(jsx: string): ParsedComponent {
   const trimmed = jsx.trim();
 
@@ -304,31 +238,6 @@ export function serializeJSXBlock(component: ParsedComponent): string {
   return `{{{JSX:${serializeComponent(component)}}}}`;
 }
 
-export function isPositionInBlock(
-  line: number,
-  col: number,
-  block: JSXBlock
-): boolean {
-  if (line < block.startLine || line > block.endLine) {
-    return false;
-  }
-  if (line === block.startLine && col < block.startCol) {
-    return false;
-  }
-  if (line === block.endLine && col > block.endCol) {
-    return false;
-  }
-  return true;
-}
-
-export function getBlockAtPosition(
-  line: number,
-  col: number,
-  blocks: JSXBlock[]
-): JSXBlock | null {
-  return blocks.find((block) => isPositionInBlock(line, col, block)) || null;
-}
-
 export interface MarkdownLinkSegment {
   text: string;
   url: string;
@@ -357,7 +266,7 @@ export interface InlineJSXBlock {
 const INLINE_JSX_PATTERN = /\{\{\{JSX:([\s\S]*?)\}\}\}/g;
 const MARKDOWN_LINK_PATTERN = /\[([^\]]*)\]\(([^)]*)\)/g;
 
-function splitTextWithLinks(textSegment: { content: string; startCol: number; endCol: number }): LineSegment[] {
+function splitTextWithLinks(textSegment: TextSegment): LineSegment[] {
   const { content, startCol } = textSegment;
   const results: LineSegment[] = [];
   let lastIndex = 0;
@@ -404,7 +313,7 @@ function splitTextWithLinks(textSegment: { content: string; startCol: number; en
   }
 
   if (results.length === 0) {
-    results.push(textSegment as LineSegment);
+    results.push(textSegment);
   }
 
   return results;
@@ -417,7 +326,9 @@ const INLINE_FORMAT_PATTERNS: { pattern: RegExp; format: InlineFormatType; marke
   { pattern: /(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, format: "italic", markerLength: 1 },
 ];
 
-export function splitTextWithFormats(textSegment: { type: "text"; content: string; startCol: number; endCol: number }): LineSegment[] {
+type TextSegment = Extract<LineSegment, { type: "text" }>;
+
+export function splitTextWithFormats(textSegment: TextSegment): LineSegment[] {
   const { content, startCol } = textSegment;
 
   interface FormatMatch {
@@ -569,11 +480,22 @@ export function parseLineSegments(lineText: string): LineSegment[] {
   const segments: LineSegment[] = [];
   for (const seg of afterLinks) {
     if (seg.type === "text") {
-      segments.push(...splitTextWithFormats(seg as { type: "text"; content: string; startCol: number; endCol: number }));
+      segments.push(...splitTextWithFormats(seg));
     } else {
       segments.push(seg);
     }
   }
 
   return segments;
+}
+
+export interface ColumnRange {
+  startCol: number;
+  endCol: number;
+}
+
+export function getAtomicRanges(lineText: string): ColumnRange[] {
+  return parseLineSegments(lineText)
+    .filter((seg) => seg.type === "jsx" || seg.type === "link")
+    .map(({ startCol, endCol }) => ({ startCol, endCol }));
 }

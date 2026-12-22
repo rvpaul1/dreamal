@@ -55,16 +55,15 @@ export function usePersistence(
         return;
       }
 
-      const updatedDoc = updateModified(doc);
+      const modified = updateModified(doc);
+      const filepath = modified.metadata.filepath ?? getFilePath(journalDir, modified.metadata.created);
+      const updatedDoc = { ...modified, metadata: { ...modified.metadata, filepath } };
       onMetadataUpdate(updatedDoc.metadata);
 
       setSaveState({ status: "saving" });
 
       try {
-        const mdx = serializeToMDX(updatedDoc);
-        const filepath = updatedDoc.metadata.filepath ?? getFilePath(journalDir, updatedDoc.metadata.created);
-
-        await invoke("write_entry", { filepath, content: mdx });
+        await invoke("write_entry", { filepath, content: serializeToMDX(updatedDoc) });
 
         if (isMountedRef.current) {
           setSaveState({ status: "saved" });
@@ -144,16 +143,17 @@ export function usePersistence(
     };
   }, [flushSave]);
 
-  const contentRef = useRef(document.editor.lines);
+  const lastSeenRef = useRef({ id: document.metadata.id, lines: document.editor.lines });
   useEffect(() => {
-    const prevContent = contentRef.current;
-    const newContent = document.editor.lines;
+    const lastSeen = lastSeenRef.current;
+    const { id } = document.metadata;
+    const { lines } = document.editor;
+    lastSeenRef.current = { id, lines };
 
-    if (prevContent !== newContent && journalDir) {
+    if (lastSeen.id === id && lastSeen.lines !== lines && journalDir) {
       scheduleSave(document);
     }
-    contentRef.current = newContent;
-  }, [document.editor.lines, document, journalDir, scheduleSave]);
+  }, [document, journalDir, scheduleSave]);
 
   return {
     saveState,

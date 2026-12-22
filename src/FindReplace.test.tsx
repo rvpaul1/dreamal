@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { render } from "@testing-library/react";
 import { findAllMatches } from "./FindReplace";
+import { replaceAllInLine, replaceAllInState } from "./useFindReplace";
 import { RenderedLine } from "./RenderedLine";
 import { registerComponent } from "./componentRegistry";
 
@@ -270,3 +271,36 @@ describe("RenderedLine selection with find matches", () => {
     });
   });
 });
+
+describe("replaceAllInLine", () => {
+  it("replaces every case-insensitive occurrence", () => {
+    expect(replaceAllInLine("Cat cat CAT", "cat", "dog")).toBe("dog dog dog");
+  });
+
+  it("does not rescan replaced text", () => {
+    expect(replaceAllInLine("aaa", "a", "aa")).toBe("aaaaaa");
+  });
+
+  it("returns the line unchanged for an empty search", () => {
+    expect(replaceAllInLine("abc", "", "x")).toBe("abc");
+  });
+});
+
+describe("replaceAllInState", () => {
+  it("clamps the cursor when lines get shorter", () => {
+    const s = {
+      lines: ["longword longword"],
+      cursor: { line: 0, col: 17 },
+      selectionAnchor: null,
+    };
+    const result = replaceAllInState(s, "longword", "x");
+    expect(result.lines).toEqual(["x x"]);
+    expect(result.cursor).toEqual({ line: 0, col: 3 });
+  });
+
+  it("returns the same state when nothing matches", () => {
+    const s = { lines: ["abc"], cursor: { line: 0, col: 0 }, selectionAnchor: null };
+    expect(replaceAllInState(s, "zzz", "x")).toBe(s);
+  });
+});
+

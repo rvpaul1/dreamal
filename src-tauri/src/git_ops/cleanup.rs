@@ -22,25 +22,24 @@ pub fn cleanup_session_dir(session_dir: &Path) -> Result<(), GitOpsError> {
 }
 
 pub fn cleanup_orphaned_sessions() -> Result<usize, GitOpsError> {
-    let checkouts_dir = get_temp_checkouts_dir()?;
+    cleanup_orphaned_sessions_in(&get_temp_checkouts_dir()?)
+}
 
+fn cleanup_orphaned_sessions_in(checkouts_dir: &Path) -> Result<usize, GitOpsError> {
     if !checkouts_dir.exists() {
         return Ok(0);
     }
 
     let mut cleaned = 0;
-
-    for entry in fs::read_dir(&checkouts_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_dir() {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                if name.starts_with("session-") {
-                    fs::remove_dir_all(&path)?;
-                    cleaned += 1;
-                }
-            }
+    for entry in fs::read_dir(checkouts_dir)? {
+        let path = entry?.path();
+        let is_session = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.starts_with("session-"));
+        if path.is_dir() && is_session {
+            fs::remove_dir_all(&path)?;
+            cleaned += 1;
         }
     }
 
@@ -103,19 +102,7 @@ mod tests {
         fs::create_dir_all(&session2).unwrap();
         fs::create_dir_all(&not_session).unwrap();
 
-        let mut cleaned = 0;
-        for entry in fs::read_dir(checkouts_dir).unwrap() {
-            let entry = entry.unwrap();
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.starts_with("session-") {
-                        fs::remove_dir_all(&path).unwrap();
-                        cleaned += 1;
-                    }
-                }
-            }
-        }
+        let cleaned = cleanup_orphaned_sessions_in(checkouts_dir).unwrap();
 
         assert_eq!(cleaned, 2);
         assert!(!session1.exists());

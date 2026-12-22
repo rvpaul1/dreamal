@@ -1,13 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   isContentBlank,
-  isDocumentBlank,
   parseFromMDX,
   serializeToMDX,
   createDocument,
   updateModified,
   getFilePath,
-  type Document,
 } from "./documentModel";
 import { createInitialState } from "./editorActions";
 
@@ -73,67 +71,13 @@ a`;
   });
 });
 
-describe("isDocumentBlank", () => {
-  function makeDoc(lines: string[]): Document {
-    return {
-      metadata: {
-        id: "test",
-        created: new Date(),
-        modified: new Date(),
-      },
-      editor: {
-        lines,
-        cursor: { line: 0, col: 0 },
-        selectionAnchor: null,
-      },
-    };
-  }
-
-  it("returns true for empty lines array", () => {
-    expect(isDocumentBlank(makeDoc([]))).toBe(true);
-  });
-
-  it("returns true for single empty line", () => {
-    expect(isDocumentBlank(makeDoc([""]))).toBe(true);
-  });
-
-  it("returns true for single whitespace-only line", () => {
-    expect(isDocumentBlank(makeDoc(["   "]))).toBe(true);
-  });
-
-  it("returns true for multiple empty lines", () => {
-    expect(isDocumentBlank(makeDoc(["", "", ""]))).toBe(true);
-  });
-
-  it("returns true for multiple whitespace-only lines", () => {
-    expect(isDocumentBlank(makeDoc(["  ", "   ", "\t"]))).toBe(true);
-  });
-
-  it("returns false for document with content", () => {
-    expect(isDocumentBlank(makeDoc(["Hello"]))).toBe(false);
-  });
-
-  it("returns false for document with content on later line", () => {
-    expect(isDocumentBlank(makeDoc(["", "", "Hello"]))).toBe(false);
-  });
-
-  it("returns false for document with single character", () => {
-    expect(isDocumentBlank(makeDoc(["a"]))).toBe(false);
-  });
-
-  it("returns true for initial state document", () => {
-    const doc = createDocument(createInitialState());
-    expect(isDocumentBlank(doc)).toBe(true);
-  });
-});
-
 describe("parseFromMDX and serializeToMDX roundtrip", () => {
   it("preserves blank document", () => {
     const doc = createDocument(createInitialState());
     const serialized = serializeToMDX(doc);
     const parsed = parseFromMDX(serialized, "/test/path.md");
 
-    expect(isDocumentBlank(parsed)).toBe(true);
+    expect(parsed.editor.lines).toEqual([""]);
   });
 
   it("preserves document with content", () => {
@@ -146,15 +90,14 @@ describe("parseFromMDX and serializeToMDX roundtrip", () => {
     const parsed = parseFromMDX(serialized, "/test/path.md");
 
     expect(parsed.editor.lines).toEqual(["Hello", "World"]);
-    expect(isDocumentBlank(parsed)).toBe(false);
   });
 
-  it("blank content check matches blank document check after roundtrip", () => {
+  it("blank content check matches parsed lines after roundtrip", () => {
     const blankDoc = createDocument(createInitialState());
     const blankSerialized = serializeToMDX(blankDoc);
 
     expect(isContentBlank(blankSerialized)).toBe(true);
-    expect(isDocumentBlank(parseFromMDX(blankSerialized, "/test.md"))).toBe(true);
+    expect(parseFromMDX(blankSerialized, "/test.md").editor.lines).toEqual([""]);
 
     const contentDoc = createDocument({
       lines: ["Some content"],
@@ -164,7 +107,7 @@ describe("parseFromMDX and serializeToMDX roundtrip", () => {
     const contentSerialized = serializeToMDX(contentDoc);
 
     expect(isContentBlank(contentSerialized)).toBe(false);
-    expect(isDocumentBlank(parseFromMDX(contentSerialized, "/test.md"))).toBe(false);
+    expect(parseFromMDX(contentSerialized, "/test.md").editor.lines).toEqual(["Some content"]);
   });
 });
 
