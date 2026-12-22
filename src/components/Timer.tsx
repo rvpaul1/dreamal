@@ -2,29 +2,46 @@ import { useState, useEffect } from "react";
 
 interface TimerProps {
   duration?: number;
+  remaining?: number;
+  endsAt?: number;
   __onStateChange?: (props: Record<string, unknown>) => void;
   __isSelected?: boolean;
 }
 
-export function Timer({ duration = 60, __isSelected }: TimerProps) {
-  const [remaining, setRemaining] = useState(duration);
-  const [isRunning, setIsRunning] = useState(false);
+export function getTimerRemaining(
+  { duration = 60, remaining, endsAt }: Pick<TimerProps, "duration" | "remaining" | "endsAt">,
+  now: number
+): number {
+  if (typeof endsAt === "number") {
+    return Math.max(0, Math.ceil((endsAt - now) / 1000));
+  }
+  return typeof remaining === "number" ? remaining : duration;
+}
+
+export function getTimerToggleProps(
+  { duration = 60, remaining, endsAt }: Pick<TimerProps, "duration" | "remaining" | "endsAt">,
+  now: number
+): Record<string, unknown> {
+  const left = getTimerRemaining({ duration, remaining, endsAt }, now);
+  const isRunning = typeof endsAt === "number" && left > 0;
+  if (isRunning) {
+    return { duration, remaining: left };
+  }
+  const startFrom = left > 0 ? left : duration;
+  return { duration, endsAt: now + startFrom * 1000 };
+}
+
+export function Timer({ duration = 60, remaining, endsAt, __onStateChange, __isSelected }: TimerProps) {
+  const [now, setNow] = useState(() => Date.now());
+  const left = getTimerRemaining({ duration, remaining, endsAt }, now);
+  const isRunning = typeof endsAt === "number" && left > 0;
 
   useEffect(() => {
-    if (!isRunning || remaining <= 0) return;
-
-    const interval = setInterval(() => {
-      setRemaining((r) => {
-        if (r <= 1) {
-          setIsRunning(false);
-          return 0;
-        }
-        return r - 1;
-      });
-    }, 1000);
-
+    setNow(Date.now());
+    if (!isRunning) return;
+    const interval = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(interval);
-  }, [isRunning, remaining]);
+  }, [isRunning, endsAt]);
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -34,12 +51,7 @@ export function Timer({ duration = 60, __isSelected }: TimerProps) {
 
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (remaining > 0) {
-      setIsRunning(!isRunning);
-    } else {
-      setRemaining(duration);
-      setIsRunning(true);
-    }
+    __onStateChange?.(getTimerToggleProps({ duration, remaining, endsAt }, Date.now()));
   };
 
   return (
@@ -57,8 +69,8 @@ export function Timer({ duration = 60, __isSelected }: TimerProps) {
         cursor: "pointer",
       }}
     >
-      <span style={{ fontSize: "1.1em" }}>{isRunning ? "⏸" : remaining === 0 ? "↺" : "▶"}</span>
-      <span>{formatTime(remaining)}</span>
+      <span style={{ fontSize: "1.1em" }}>{isRunning ? "⏸" : left === 0 ? "↺" : "▶"}</span>
+      <span>{formatTime(left)}</span>
     </span>
   );
 }
